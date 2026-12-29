@@ -13,6 +13,6 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
-      - name: Release build and HTTP smoke tests
+      - name: Release build, integration tests and HTTP smoke tests
         shell: pwsh
         run: ./verify.ps1
