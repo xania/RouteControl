@@ -5,8 +5,8 @@ increment supports Google sign-in and a private profile dashboard.
 
 ## Local development
 
-Install the .NET 10 SDK and PowerShell 7. Trust the ASP.NET Core development
-certificate once, then run the app on the documented local HTTPS URL.
+Install the .NET 10 SDK and PowerShell 7.4 or later. Trust the ASP.NET Core
+development certificate once, then run the app on the documented local HTTPS URL.
 
     dotnet dev-certs https --trust
     dotnet run --project src/RouteControl.Web -- --urls https://localhost:7043
