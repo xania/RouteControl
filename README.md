@@ -1,21 +1,56 @@
 # RouteControl
 
-Internal project for freight route planning. This commit is only a runnable
-ASP.NET Core / .NET 10 bootstrap; authentication and workspace isolation are
-not implemented yet. See issues #1–#3 for the agreed first increments.
+RouteControl is a .NET 10 application for freight route planning. The first
+increment supports Google sign-in and a private profile dashboard.
 
 ## Local development
 
-Requires the .NET 10 SDK and PowerShell 7.
+Install the .NET 10 SDK and PowerShell 7. Trust the ASP.NET Core development
+certificate once, then run the app on the documented local HTTPS URL.
 
-    dotnet run --project src/RouteControl.Web/RouteControl.Web.csproj
+    dotnet dev-certs https --trust
+    dotnet run --project src/RouteControl.Web -- --urls https://localhost:7043
 
-The public development placeholder is available at the printed URL.
-The /health endpoint returns a simple readiness response without personal data.
+Open https://localhost:7043. The home page and `/health` are available without
+Google configuration. To enable sign-in, create a Google OAuth **Web application**
+client with `https://localhost:7043/signin-google` as an authorized redirect URI.
+Configure the Google consent screen for an external audience and make it available
+to the intended accounts. Google's Testing publication status limits access to
+its configured test users. RouteControl applies no email or domain allowlist.
+
+Set these environment variables in the process that runs the app. Supply the
+client secret through a private environment or secret manager.
+
+| Variable | Purpose |
+| --- | --- |
+| `Authentication__Google__ClientId` | Google OAuth web client ID |
+| `Authentication__Google__ClientSecret` | Google OAuth web client secret |
+| `Storage__Path` | Optional SQLite file path. Defaults to `data/routecontrol.db` under the application content root. |
+
+The app creates the database and initializes its schema on first start. Point
+subsequent runs at the same file to preserve profiles. Use a local writable disk.
+Verify filesystem locking and durability before using SQLite on network-backed
+storage, including in Azure App Service. Keep databases, private configuration,
+and secrets out of Git.
+
+## Identity and access
+
+The Google adapter uses the ASP.NET Core OAuth handler's authorization-code flow
+with PKCE and correlation checks. It maps the issuer and stable subject from
+Google's user-info response to an internal user ID. The session contains the
+internal ID. SQLite stores the external identity mapping and the initial profile
+name and email. Email is profile data and is never used to link accounts.
+
+`/dashboard` and `/profile` require an authenticated session. Both resolve the
+profile from that session. Sign-in grants no module permissions. Endpoints
+without explicit authorization metadata are denied by default. Future module
+endpoints need a separate authorization policy.
+
+## Verification
 
     pwsh -NoProfile -File ./verify.ps1
 
-Verification restores and builds in Release, then launches the compiled
-application on loopback and checks its health endpoint. The CI workflow uses
-the same script. No real OAuth credentials, email provider, external database
-or freight data are needed. Never commit secrets or real database files.
+The script builds in Release, runs integration tests against a simulated Google
+backchannel and temporary SQLite files, and checks the compiled application over
+loopback HTTP. CI runs the same script. Verification requires no OAuth
+credentials, external database, or live profile data.
