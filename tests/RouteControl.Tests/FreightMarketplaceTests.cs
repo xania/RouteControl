@@ -163,7 +163,48 @@ public sealed class FreightMarketplaceTests : IDisposable
         Assert.Equal(offer.Details, storedOffer.Details);
     }
 
-    private WebApplicationBuilder CreateBuilder(string profilePath)
+    [Theory]
+    [InlineData("profiles.db", "profiles.db/market")]
+    [InlineData("profiles.db", "profiles.db-journal/market")]
+    [InlineData("profiles.db", "PROFILES.DB-WAL/market")]
+    [InlineData("profiles.db", "profiles.db-shm")]
+    [InlineData("market/marketplace.db/profiles.db", "market")]
+    [InlineData("market/marketplace.db-journal/nested/profiles.db", "market")]
+    [InlineData("market/MARKETPLACE.DB-WAL/nested/profiles.db", "market")]
+    [InlineData("market/marketplace.db-shm/profiles.db", "market")]
+    public async Task StartupRejectsFilesOverlappingRequiredDirectoriesWithoutChangingExistingFiles(
+        string conflictingProfilePath, string conflictingMarketplaceDirectory)
+    {
+        var identity = new ExternalIdentity("https://example.test", "synthetic-publisher");
+        var profile = new ExternalProfile("Synthetic Publisher", "publisher@example.test");
+        UserId publisher;
+        FreightOffer offer;
+        await using (var app = RouteControlApplication.Build(CreateBuilder("profiles.db")))
+        {
+            publisher = app.Services.GetRequiredService<IExternalSignIns>().GetOrCreate(identity, profile);
+            offer = app.Services.GetRequiredService<FreightMarketplace>().Publish(publisher, Draft());
+        }
+
+        var profilePath = Path.Combine(directory.FullName, "profiles.db");
+        var marketplacePath = Path.Combine(directory.FullName, "market", "marketplace.db");
+        var profileBytes = File.ReadAllBytes(profilePath);
+        var marketplaceBytes = File.ReadAllBytes(marketplacePath);
+        var entries = Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories).Order().ToArray();
+
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            RouteControlApplication.Build(CreateBuilder(conflictingProfilePath, conflictingMarketplaceDirectory)));
+        Assert.Contains("do not overlap required directories", exception.Message);
+        Assert.Equal(entries, Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories).Order().ToArray());
+        Assert.Equal(profileBytes, File.ReadAllBytes(profilePath));
+        Assert.Equal(marketplaceBytes, File.ReadAllBytes(marketplacePath));
+
+        await using var reopened = RouteControlApplication.Build(CreateBuilder("profiles.db"));
+        Assert.Equal(new UserProfile(publisher, profile.DisplayName, profile.Email),
+            reopened.Services.GetRequiredService<IUserProfiles>().Find(publisher));
+        Assert.Equal(offer, Assert.Single(reopened.Services.GetRequiredService<FreightMarketplace>().List()));
+    }
+
+    private WebApplicationBuilder CreateBuilder(string profilePath, string marketplaceDirectory = "market")
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -173,7 +214,7 @@ public sealed class FreightMarketplaceTests : IDisposable
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Storage:Path"] = profilePath,
-            ["Marketplace:Directory"] = "market",
+            ["Marketplace:Directory"] = marketplaceDirectory,
             ["Authentication:Google:ClientId"] = "",
             ["Authentication:Google:ClientSecret"] = ""
         });

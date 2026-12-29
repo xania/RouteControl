@@ -4,18 +4,23 @@ internal static class SqliteStoragePaths
 {
     public static void RequireSeparate(string profilePath, string marketplacePath)
     {
-        if (DatabaseFiles(profilePath).Intersect(DatabaseFiles(marketplacePath), StringComparer.OrdinalIgnoreCase).Any())
+        var profileFiles = DatabaseFiles(profilePath);
+        var marketplaceFiles = DatabaseFiles(marketplacePath);
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        if (profileFiles.Intersect(marketplaceFiles, comparer).Any()
+            || profileFiles.Intersect(RequiredDirectories(marketplacePath), comparer).Any()
+            || marketplaceFiles.Intersect(RequiredDirectories(profilePath), comparer).Any())
         {
             throw new InvalidOperationException(
-                "Profile and marketplace storage must use separate SQLite database and sidecar paths.");
+                "Profile and marketplace storage must use separate SQLite database and sidecar paths that do not overlap required directories.");
         }
     }
 
     public static void RejectLinks(string path)
     {
-        for (var directory = new FileInfo(path).Directory; directory is not null; directory = directory.Parent)
+        foreach (var directory in RequiredDirectories(path))
         {
-            RejectLink(directory.FullName);
+            RejectLink(directory);
         }
 
         foreach (var file in DatabaseFiles(path))
@@ -26,6 +31,14 @@ internal static class SqliteStoragePaths
 
     private static string[] DatabaseFiles(string path) =>
         [path, path + "-journal", path + "-wal", path + "-shm"];
+
+    private static IEnumerable<string> RequiredDirectories(string path)
+    {
+        for (var directory = new FileInfo(path).Directory; directory is not null; directory = directory.Parent)
+        {
+            yield return directory.FullName;
+        }
+    }
 
     private static void RejectLink(string candidate)
     {
