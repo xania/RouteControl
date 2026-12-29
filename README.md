@@ -26,12 +26,16 @@ client secret through a private environment or secret manager.
 | `Authentication__Google__ClientId` | Google OAuth web client ID |
 | `Authentication__Google__ClientSecret` | Google OAuth web client secret |
 | `Storage__Path` | Optional SQLite file path. Defaults to `data/routecontrol.db` under the application content root. |
+| `Marketplace__Directory` | Optional directory for the global `marketplace.db` file. Defaults to `data/marketplace` under the application content root. |
 
 The app creates the database and initializes its schema on first start. Point
 subsequent runs at the same file to preserve profiles. Use a local writable disk.
 Verify filesystem locking and durability before using SQLite on network-backed
 storage, including in Azure App Service. Keep databases, private configuration,
 and secrets out of Git.
+
+The marketplace store opens when the marketplace service is first used. Keep its
+directory on application-controlled storage outside workspace storage.
 
 ## Identity and access
 
