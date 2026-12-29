@@ -105,11 +105,16 @@ public sealed class FreightMarketplaceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("marketplace.db")]
-    [InlineData("marketplace.db-journal")]
-    [InlineData("marketplace.db-wal")]
-    [InlineData("marketplace.db-shm")]
-    public async Task StartupRejectsStorageCollisionsWithoutChangingExistingFiles(string conflictingFile)
+    [InlineData("marketplace.db", "marketplace.db")]
+    [InlineData("marketplace.db-journal", "marketplace.db-journal")]
+    [InlineData("marketplace.db-wal", "marketplace.db-wal")]
+    [InlineData("marketplace.db-shm", "marketplace.db-shm")]
+    [InlineData("marketplace.db", "MARKETPLACE.DB")]
+    [InlineData("marketplace.db-journal", "MARKETPLACE.DB-JOURNAL")]
+    [InlineData("marketplace.db-wal", "MARKETPLACE.DB-WAL")]
+    [InlineData("marketplace.db-shm", "MARKETPLACE.DB-SHM")]
+    public async Task StartupRejectsStorageCollisionsWithoutChangingExistingFiles(
+        string conflictingFile, string configuredFile)
     {
         var identity = new ExternalIdentity("https://example.test", "synthetic-publisher");
         var profile = new ExternalProfile("Synthetic Publisher", "publisher@example.test");
@@ -133,11 +138,13 @@ public sealed class FreightMarketplaceTests : IDisposable
         }
         File.Move(profilePath, conflictingPath);
 
-        var configuredFile = OperatingSystem.IsWindows() ? conflictingFile.ToUpperInvariant() : conflictingFile;
         var exception = Assert.Throws<InvalidOperationException>(() =>
             RouteControlApplication.Build(CreateBuilder($"market/../market/{configuredFile}")));
         Assert.Contains("separate SQLite database and sidecar paths", exception.Message);
         Assert.Equal(profileBytes, File.ReadAllBytes(conflictingPath));
+        var preservedMarketplacePath = conflictingPath == marketplacePath ? savedMarketplacePath : marketplacePath;
+        Assert.Equal(marketplaceBytes, File.ReadAllBytes(preservedMarketplacePath));
+        Assert.Equal(2, Directory.GetFiles(Path.GetDirectoryName(marketplacePath)!).Length);
 
         File.Move(conflictingPath, profilePath);
         if (File.Exists(savedMarketplacePath))

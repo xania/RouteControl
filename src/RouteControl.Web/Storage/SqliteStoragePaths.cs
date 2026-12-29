@@ -4,8 +4,7 @@ internal static class SqliteStoragePaths
 {
     public static void RequireSeparate(string profilePath, string marketplacePath)
     {
-        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        if (DatabaseFiles(profilePath).Intersect(DatabaseFiles(marketplacePath), comparer).Any())
+        if (DatabaseFiles(profilePath).Intersect(DatabaseFiles(marketplacePath), StringComparer.OrdinalIgnoreCase).Any())
         {
             throw new InvalidOperationException(
                 "Profile and marketplace storage must use separate SQLite database and sidecar paths.");
