@@ -11,17 +11,20 @@ public sealed class SqliteFreightOffers : IFreightOfferRepository
 
     public SqliteFreightOffers(string directory)
     {
-        path = Path.Combine(Path.GetFullPath(directory), "marketplace.db");
+        path = DatabasePath(directory);
         connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = path,
             Pooling = false
         }.ToString();
 
-        CheckPath();
+        SqliteStoragePaths.RejectLinks(path);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         Initialize();
     }
+
+    internal static string DatabasePath(string directory) =>
+        Path.Combine(Path.GetFullPath(directory), "marketplace.db");
 
     private void Initialize()
     {
@@ -91,7 +94,7 @@ public sealed class SqliteFreightOffers : IFreightOfferRepository
 
     private SqliteConnection Open()
     {
-        CheckPath();
+        SqliteStoragePaths.RejectLinks(path);
         var connection = new SqliteConnection(connectionString);
         try
         {
@@ -102,38 +105,6 @@ public sealed class SqliteFreightOffers : IFreightOfferRepository
         {
             connection.Dispose();
             throw;
-        }
-    }
-
-    private void CheckPath()
-    {
-        for (var directory = new FileInfo(path).Directory; directory is not null; directory = directory.Parent)
-        {
-            RejectLink(directory.FullName);
-        }
-
-        RejectLink(path);
-        RejectLink(path + "-journal");
-        RejectLink(path + "-wal");
-        RejectLink(path + "-shm");
-    }
-
-    private static void RejectLink(string candidate)
-    {
-        try
-        {
-            if ((File.GetAttributes(candidate) & FileAttributes.ReparsePoint) != 0)
-            {
-                throw new IOException("Links are forbidden in marketplace storage paths.");
-            }
-        }
-        catch (FileNotFoundException)
-        {
-            // A new database or its sidecars may not exist yet.
-        }
-        catch (DirectoryNotFoundException)
-        {
-            // A new marketplace directory may not exist yet.
         }
     }
 }

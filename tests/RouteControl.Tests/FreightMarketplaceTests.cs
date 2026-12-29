@@ -1,6 +1,11 @@
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using RouteControl.Authentication;
 using RouteControl.Domain;
 using RouteControl.Storage;
+using RouteControl.Web;
 using Xunit;
 
 namespace RouteControl.Tests;
@@ -97,6 +102,75 @@ public sealed class FreightMarketplaceTests : IDisposable
 
         command.CommandText = "SELECT name FROM sqlite_schema WHERE type = 'table'";
         Assert.Equal("workspace_identity", command.ExecuteScalar());
+    }
+
+    [Theory]
+    [InlineData("marketplace.db")]
+    [InlineData("marketplace.db-journal")]
+    [InlineData("marketplace.db-wal")]
+    [InlineData("marketplace.db-shm")]
+    public async Task StartupRejectsStorageCollisionsWithoutChangingExistingFiles(string conflictingFile)
+    {
+        var identity = new ExternalIdentity("https://example.test", "synthetic-publisher");
+        var profile = new ExternalProfile("Synthetic Publisher", "publisher@example.test");
+        UserId publisher;
+        FreightOffer offer;
+        await using (var app = RouteControlApplication.Build(CreateBuilder("profiles.db")))
+        {
+            publisher = app.Services.GetRequiredService<IExternalSignIns>().GetOrCreate(identity, profile);
+            offer = app.Services.GetRequiredService<FreightMarketplace>().Publish(publisher, Draft());
+        }
+
+        var profilePath = Path.Combine(directory.FullName, "profiles.db");
+        var marketplacePath = Path.Combine(directory.FullName, "market", "marketplace.db");
+        var conflictingPath = Path.Combine(directory.FullName, "market", conflictingFile);
+        var profileBytes = File.ReadAllBytes(profilePath);
+        var marketplaceBytes = File.ReadAllBytes(marketplacePath);
+        var savedMarketplacePath = marketplacePath + ".saved";
+        if (conflictingPath == marketplacePath)
+        {
+            File.Move(marketplacePath, savedMarketplacePath);
+        }
+        File.Move(profilePath, conflictingPath);
+
+        var configuredFile = OperatingSystem.IsWindows() ? conflictingFile.ToUpperInvariant() : conflictingFile;
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            RouteControlApplication.Build(CreateBuilder($"market/../market/{configuredFile}")));
+        Assert.Contains("separate SQLite database and sidecar paths", exception.Message);
+        Assert.Equal(profileBytes, File.ReadAllBytes(conflictingPath));
+
+        File.Move(conflictingPath, profilePath);
+        if (File.Exists(savedMarketplacePath))
+        {
+            File.Move(savedMarketplacePath, marketplacePath);
+        }
+        Assert.Equal(marketplaceBytes, File.ReadAllBytes(marketplacePath));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(marketplacePath)!));
+
+        await using var reopened = RouteControlApplication.Build(CreateBuilder("profiles.db"));
+        Assert.Equal(new UserProfile(publisher, profile.DisplayName, profile.Email),
+            reopened.Services.GetRequiredService<IUserProfiles>().Find(publisher));
+        var storedOffer = Assert.Single(reopened.Services.GetRequiredService<FreightMarketplace>().List());
+        Assert.Equal(offer.Id, storedOffer.Id);
+        Assert.Equal(publisher, storedOffer.Owner);
+        Assert.Equal(offer.Details, storedOffer.Details);
+    }
+
+    private WebApplicationBuilder CreateBuilder(string profilePath)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ContentRootPath = directory.FullName,
+            EnvironmentName = "Production"
+        });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Storage:Path"] = profilePath,
+            ["Marketplace:Directory"] = "market",
+            ["Authentication:Google:ClientId"] = "",
+            ["Authentication:Google:ClientSecret"] = ""
+        });
+        return builder;
     }
 
     private FreightMarketplace OpenMarketplace() => new(new SqliteFreightOffers(directory.FullName));
