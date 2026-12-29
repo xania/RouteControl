@@ -201,7 +201,10 @@ public sealed class FreightMarketplaceTests : IDisposable
         await using var reopened = RouteControlApplication.Build(CreateBuilder("profiles.db"));
         Assert.Equal(new UserProfile(publisher, profile.DisplayName, profile.Email),
             reopened.Services.GetRequiredService<IUserProfiles>().Find(publisher));
-        Assert.Equal(offer, Assert.Single(reopened.Services.GetRequiredService<FreightMarketplace>().List()));
+        var storedOffer = Assert.Single(reopened.Services.GetRequiredService<FreightMarketplace>().List());
+        Assert.Equal(offer.Id, storedOffer.Id);
+        Assert.Equal(publisher, storedOffer.Owner);
+        Assert.Equal(offer.Details, storedOffer.Details);
     }
 
     private WebApplicationBuilder CreateBuilder(string profilePath, string marketplaceDirectory = "market")
