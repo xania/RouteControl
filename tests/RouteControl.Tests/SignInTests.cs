@@ -14,7 +14,7 @@ using Xunit;
 
 namespace RouteControl.Tests;
 
-public sealed class SignInTests : IDisposable
+public sealed partial class SignInTests : IDisposable
 {
     private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("routecontrol-tests-");
 
@@ -99,6 +99,7 @@ public sealed class SignInTests : IDisposable
         });
         var app = RouteControlApplication.Build(builder);
         app.MapGet("/modules/example", () => "protected module");
+        MapSyntheticRecords(app);
         await app.StartAsync();
         return app;
     }
