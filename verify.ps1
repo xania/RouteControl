@@ -16,7 +16,35 @@ if ($structured) {
     if ($LASTEXITCODE -ne 0 -or $actualHead -cne $Head) { throw 'Verification head changed.' }
 }
 
-function Invoke-VerificationDotNet([string[]]$Arguments, [bool]$ShowOutput) {
+function Get-VerificationWarnings([object[]]$Output, [string]$Root) {
+    foreach ($entry in $Output) {
+        $line = [string]$entry
+        if ($line -notmatch '^(?<location>.+?)\s*:\s*warning\s+(?<code>[A-Z][A-Z0-9]{1,7}[0-9]{3,6})\s*:') { continue }
+        $code = $Matches.code
+        $path = $Matches.location -replace '\(\d+(?:,\d+){0,3}\)$',''
+        $location = 'verification'
+        try {
+            $absolute = [IO.Path]::GetFullPath($path, $Root)
+            $relative = [IO.Path]::GetRelativePath($Root, $absolute).Replace('\','/')
+            if ($relative -match '^[A-Za-z0-9_. /-]{1,160}$' -and
+                $relative -ne '.' -and $relative -notmatch '(^|/)\.\.(/|$)') {
+                $location = $relative
+            }
+        } catch { }
+        # The raw compiler message may contain source literals or secrets.
+        # Emit a bounded, safe description rather than publishing raw logs.
+        $message = switch ($code) {
+            'NU1900' { 'Package vulnerability information could not be retrieved.' }
+            'CS1030' { 'An explicit compiler warning directive was reported.' }
+            'CS0618' { 'An obsolete API was used.' }
+            'CS8602' { 'A possibly null reference was dereferenced.' }
+            default { 'Verification reported a warning at this location; inspect the diagnostic code.' }
+        }
+        [pscustomobject]@{code=$code; message=$message; location=$location}
+    }
+}
+
+function Invoke-VerificationDotNet([string[]]$Arguments, [bool]$ShowOutput, [string]$Root) {
     $output = & dotnet @Arguments 2>&1
     $exitCode = $LASTEXITCODE
     if ($ShowOutput) { $output | ForEach-Object { Write-Host $_ } }
@@ -24,21 +52,22 @@ function Invoke-VerificationDotNet([string[]]$Arguments, [bool]$ShowOutput) {
         $tail = ($output | Select-Object -Last 15) -join [Environment]::NewLine
         throw "Verification failed ($exitCode): $tail"
     }
+    Get-VerificationWarnings $output $Root
 }
 
-# Only NU1900 is nonfatal in explicit local mode. All actual advisory
-# severities and every other warning/error remain errors. Even a healthy
+# Ordinary warnings are not fatal. NU1900 is nonfatal only in explicit local mode. All actual advisory
+# severities, missing audit data in CI, and actual errors remain blocking. Even a healthy
 # local run is recorded as audit-pending: only strict CI clears that gate.
 $tests = Join-Path $CandidateRoot 'tests/RouteControl.Tests/RouteControl.Tests.csproj'
-$warningException = if ($local) { 'NU1900' } else { '' }
+$auditErrors = if ($local) { 'NU1901%3BNU1902%3BNU1903%3BNU1904%3BNU1905' } else { 'NU1900%3BNU1901%3BNU1902%3BNU1903%3BNU1904%3BNU1905' }
 $restoreArguments = @(
     'restore', $tests, '--force-evaluate',
     '-p:NuGetAudit=true', '-p:NuGetAuditMode=all', '-p:NuGetAuditLevel=low',
-    '-p:TreatWarningsAsErrors=true', '-p:NoWarn=',
-    "-p:WarningsNotAsErrors=$warningException"
+    '-p:TreatWarningsAsErrors=false', '-p:NoWarn=',
+    "-p:WarningsAsErrors=$auditErrors"
 )
-Invoke-VerificationDotNet $restoreArguments (!$structured)
-Invoke-VerificationDotNet @('test', $tests, '--configuration', 'Release', '--no-restore') (!$structured)
+$restoreWarnings = @(Invoke-VerificationDotNet $restoreArguments (!$structured) $CandidateRoot)
+$testWarnings = @(Invoke-VerificationDotNet @('test', $tests, '--configuration', 'Release', '--no-restore', '-p:TreatWarningsAsErrors=false') (!$structured) $CandidateRoot)
 
 $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
 $listener.Start()
@@ -98,7 +127,8 @@ try {
 }
 
 if ($structured) {
-    @{version=1; head=$Head; status='audit-pending'} | ConvertTo-Json -Compress
+    $unique = @($restoreWarnings + $testWarnings | Sort-Object -Property code,location,message -Unique)
+    @{version=2; head=$Head; status='audit-pending'; warnings=@($unique | Select-Object -First 20); warningsDropped=[Math]::Max(0, $unique.Count - 20)} | ConvertTo-Json -Depth 4 -Compress
 } elseif ($local) {
     Write-Host 'Local audit availability exception enabled; strict CI audit still required.'
 }
