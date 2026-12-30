@@ -78,7 +78,37 @@ $restoreArguments = @(
     "-p:WarningsAsErrors=$auditErrors"
 )
 $restoreWarnings = @(Invoke-VerificationDotNet $restoreArguments (!$structured) $CandidateRoot)
-$testWarnings = @(Invoke-VerificationDotNet @('test', $tests, '--configuration', 'Release', '--no-restore', '-p:TreatWarningsAsErrors=false') (!$structured) $CandidateRoot)
+$testArguments = @('test', $tests, '--configuration', 'Release', '--no-restore', '-p:TreatWarningsAsErrors=false')
+$capabilityWarnings = @()
+# MXC can forbid creating hard links even between ordinary disposable temp files.
+# Probe the capability independently of production code and test results. Never
+# suppress a failing assertion. Only the exact Windows access-denied error allows
+# deferring the five tagged fixture cases to mandatory full CI. Strict verification
+# (including CI) runs every case and never takes this path.
+if ($structured -and [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+    $probe = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('servicehub-hardlink-' + [guid]::NewGuid().ToString('N'))))
+    $source = Join-Path $probe.FullName 'source'
+    $link = Join-Path $probe.FullName 'link'
+    try {
+        [IO.File]::WriteAllText($source, 'capability probe')
+        try {
+            New-Item -ItemType HardLink -Path $link -Target $source -ErrorAction Stop | Out-Null
+        } catch {
+            if ($_.Exception -isnot [ComponentModel.Win32Exception] -or $_.Exception.NativeErrorCode -ne 5) { throw }
+            $testArguments += @('--filter', 'FilesystemCapability!=HardLink')
+            $capabilityWarnings += [pscustomobject]@{
+                code='SH1001'
+                message='Local hard-link fixture creation was denied; mandatory full CI must run the tagged tests.'
+                location='tests/RouteControl.Tests/FreightMarketplaceTests.cs'
+            }
+        }
+    } finally {
+        [IO.File]::Delete($link)
+        [IO.File]::Delete($source)
+        $probe.Delete()
+    }
+}
+$testWarnings = @(Invoke-VerificationDotNet $testArguments (!$structured) $CandidateRoot) + $capabilityWarnings
 
 $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
 $listener.Start()
