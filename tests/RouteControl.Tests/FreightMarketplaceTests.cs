@@ -233,7 +233,7 @@ public sealed class FreightMarketplaceTests : IDisposable
 
         var profilePath = Path.Combine(directory.FullName, "profiles.db");
         var marketplacePath = Path.Combine(directory.FullName, "market", "marketplace.db");
-        var aliasPath = Path.Combine(directory.FullName, alias);
+        var aliasPath = Path.GetFullPath(Path.Combine(directory.FullName, alias));
         var profileBytes = File.ReadAllBytes(profilePath);
         var marketplaceBytes = File.ReadAllBytes(marketplacePath);
         var savedMarketplacePath = marketplacePath + ".saved";
