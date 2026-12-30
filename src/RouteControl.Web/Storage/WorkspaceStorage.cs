@@ -10,7 +10,7 @@ internal interface IWorkspaceStorage
     DbConnection Open(WorkspaceId id);
 }
 
-internal sealed class SqliteWorkspaceStorage(string root) : IWorkspaceStorage
+internal sealed class SqliteWorkspaceStorage(string root, string centralPath, string marketplacePath) : IWorkspaceStorage
 {
     private const string DatabaseName = "workspace.db";
 
@@ -64,42 +64,17 @@ internal sealed class SqliteWorkspaceStorage(string root) : IWorkspaceStorage
 
     private string DatabasePath(WorkspaceId id)
     {
-        var directory = Path.Combine(root, id.ToString());
-        RejectDirectoryLinks(new DirectoryInfo(directory));
-        var path = Path.Combine(directory, DatabaseName);
-        RejectLink(path);
-        RejectLink(path + "-journal");
-        RejectLink(path + "-wal");
-        RejectLink(path + "-shm");
-        return path;
-    }
-
-    private static void RejectDirectoryLinks(DirectoryInfo directory)
-    {
-        if (directory.Parent is { } parent)
-        {
-            RejectDirectoryLinks(parent);
-        }
-        RejectLink(directory.FullName);
-    }
-
-    private static void RejectLink(string path)
-    {
+        var path = Path.Combine(root, id.ToString(), DatabaseName);
         try
         {
-            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-            {
-                throw new IOException("Links are forbidden in workspace storage paths.");
-            }
+            SqliteStoragePaths.RequireSeparate(path, centralPath);
+            SqliteStoragePaths.RequireSeparate(path, marketplacePath);
         }
-        catch (FileNotFoundException)
+        catch (InvalidOperationException error)
         {
-            // Provisioning may start with a missing directory or database.
+            throw new IOException("Workspace storage overlaps a global SQLite store.", error);
         }
-        catch (DirectoryNotFoundException)
-        {
-            // SQLite sidecar files and their parent directory may not exist yet.
-        }
+        return path;
     }
 
     private static SqliteConnection Connect(string path)

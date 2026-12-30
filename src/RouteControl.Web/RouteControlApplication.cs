@@ -20,18 +20,27 @@ public static class RouteControlApplication
         var workspaceRoot = Path.GetFullPath(configuration["Storage:WorkspaceRoot"] ?? "data/workspaces",
             builder.Environment.ContentRootPath);
         var webRoot = builder.Environment.WebRootPath ?? Path.Combine(builder.Environment.ContentRootPath, "wwwroot");
-        if (IsWithin(webRoot, workspaceRoot) || IsWithin(workspaceRoot, webRoot) || IsWithin(workspaceRoot, path))
+        var marketplaceDirectory = Path.GetFullPath(configuration["Marketplace:Directory"] ?? "data/marketplace",
+            builder.Environment.ContentRootPath);
+        var marketplacePath = SqliteFreightOffers.DatabasePath(marketplaceDirectory);
+        SqliteStoragePaths.RequireSeparate(path, marketplacePath);
+        if (IsWithin(webRoot, workspaceRoot) || IsWithin(workspaceRoot, webRoot) ||
+            IsWithin(workspaceRoot, marketplaceDirectory) || IsWithin(marketplaceDirectory, workspaceRoot) ||
+            new[] { path, path + "-journal", path + "-wal", path + "-shm" }.Any(file => IsWithin(workspaceRoot, file)))
         {
-            throw new InvalidOperationException("Workspace storage must be separate from public files and the central database.");
+            throw new InvalidOperationException("Workspace storage must be separate from public files, the central database and the marketplace.");
         }
         var users = new SqliteUsers(path);
         users.Initialize();
         builder.Services.AddSingleton<IUserProfiles>(users);
         builder.Services.AddSingleton<IExternalSignIns>(users);
         builder.Services.AddSingleton(users);
-        builder.Services.AddSingleton<IWorkspaceStorage>(new SqliteWorkspaceStorage(workspaceRoot));
+        builder.Services.AddSingleton<IWorkspaceStorage>(new SqliteWorkspaceStorage(workspaceRoot, path, marketplacePath));
         builder.Services.AddSingleton<WorkspaceAccess>();
         builder.Services.AddAntiforgery();
+
+        builder.Services.AddSingleton<IFreightOfferRepository>(_ => new SqliteFreightOffers(marketplaceDirectory));
+        builder.Services.AddSingleton<FreightMarketplace>();
 
         var authentication = builder.Services.AddAuthentication(ExternalAuthentication.SessionScheme);
         ExternalAuthentication.AddSession(authentication);
