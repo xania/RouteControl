@@ -18,6 +18,27 @@ public sealed partial class SignInTests
 {
     private string WorkspaceRoot => Path.Combine(directory.FullName, "data", "workspaces");
 
+    [Theory]
+    [InlineData("data/marketplace", "local.db", "data/marketplace")]
+    [InlineData("data", "local.db", "data/marketplace")]
+    [InlineData("data/marketplace/workspaces", "local.db", "data/marketplace")]
+    [InlineData("data/workspaces", "data/workspaces/profiles.db", "data/marketplace")]
+    public void WorkspaceAndGlobalStorageCannotOverlap(string workspaceRoot, string profile, string marketplace)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ContentRootPath = directory.FullName,
+            EnvironmentName = "Production"
+        });
+        builder.Configuration["Storage:WorkspaceRoot"] = workspaceRoot;
+        builder.Configuration["Storage:Path"] = profile;
+        builder.Configuration["Marketplace:Directory"] = marketplace;
+        var existing = Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories);
+        var exception = Assert.Throws<InvalidOperationException>(() => RouteControlApplication.Build(builder));
+        Assert.Contains("Workspace storage must be separate", exception.Message);
+        Assert.Equal(existing.Order(), Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories).Order());
+    }
+
     [Fact]
     public async Task MembershipSelectionAndStorageAreIsolatedAcrossRestarts()
     {
