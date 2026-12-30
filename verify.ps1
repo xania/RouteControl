@@ -24,8 +24,11 @@ function Get-VerificationWarnings([object[]]$Output, [string]$Root) {
         $path = $Matches.location -replace '\(\d+(?:,\d+){0,3}\)$',''
         $location = 'verification'
         try {
-            $absolute = [IO.Path]::GetFullPath($path, $Root)
-            $relative = [IO.Path]::GetRelativePath($Root, $absolute).Replace('\','/')
+            $absolute = if ([IO.Path]::IsPathRooted($path)) { [IO.Path]::GetFullPath($path) }
+                else { [IO.Path]::GetFullPath((Join-Path $Root $path)) }
+            $prefix = [IO.Path]::GetFullPath($Root).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+            $comparison = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+            $relative = if ($absolute.StartsWith($prefix, $comparison)) { $absolute.Substring($prefix.Length).Replace('\','/') } else { '../outside' }
             if ($relative -match '^[A-Za-z0-9_. /-]{1,160}$' -and
                 $relative -ne '.' -and $relative -notmatch '(^|/)\.\.(/|$)') {
                 $location = $relative
@@ -45,8 +48,16 @@ function Get-VerificationWarnings([object[]]$Output, [string]$Root) {
 }
 
 function Invoke-VerificationDotNet([string[]]$Arguments, [bool]$ShowOutput, [string]$Root) {
-    $output = & dotnet @Arguments 2>&1
-    $exitCode = $LASTEXITCODE
+    # Windows PowerShell turns redirected native stderr into ErrorRecords.
+    # Collect it without terminating early, then use the real process exit code.
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = & dotnet @Arguments 2>&1
+        $exitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
     if ($ShowOutput) { $output | ForEach-Object { Write-Host $_ } }
     if ($exitCode -ne 0) {
         $tail = ($output | Select-Object -Last 15) -join [Environment]::NewLine
@@ -75,7 +86,7 @@ $port = $listener.LocalEndpoint.Port
 $listener.Stop()
 $baseUrl = "http://127.0.0.1:$port"
 $dll = Join-Path $CandidateRoot 'src/RouteControl.Web/bin/Release/net10.0/RouteControl.Web.dll'
-$smokeDirectory = [System.IO.Directory]::CreateTempSubdirectory('routecontrol-smoke-')
+$smokeDirectory = [System.IO.Directory]::CreateDirectory((Join-Path ([System.IO.Path]::GetTempPath()) ('routecontrol-smoke-' + [guid]::NewGuid().ToString('N'))))
 $launch = @{
     FilePath = (Get-Command dotnet).Source
     ArgumentList = @('"' + $dll + '"', '--urls', $baseUrl,
@@ -86,7 +97,7 @@ $launch = @{
     RedirectStandardOutput = (Join-Path $smokeDirectory.FullName 'smoke.stdout')
     RedirectStandardError = (Join-Path $smokeDirectory.FullName 'smoke.stderr')
 }
-if ($IsWindows) { $launch.WindowStyle = 'Hidden' }
+if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $launch.WindowStyle = 'Hidden' }
 $process = $null
 try {
     $process = Start-Process @launch
@@ -104,7 +115,7 @@ try {
         break
     }
     if (!$ok) { throw 'Application did not become ready.' }
-    $page = Invoke-WebRequest "$baseUrl/" -TimeoutSec 5
+    $page = Invoke-WebRequest "$baseUrl/" -TimeoutSec 5 -UseBasicParsing
     if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'RouteControl') {
         throw 'Unexpected home page response.'
     }
