@@ -104,15 +104,25 @@ public static class FictionalDrivingRules
             return new(ScheduleFailure.InvalidDriverHistory);
         }
 
-        // Earlier interval driving outside the continuous counter requires a completed
-        // break within the interval, separate from any current rest being credited below.
+        // Each earlier driving stint needs a completed break before the current stint.
+        // Current rest is accounted for separately, even if it qualifies for a reset.
         var elapsedBeforeCurrentRest = elapsedInInterval - Min(currentRest, elapsedInInterval);
         var timeAvailableForEarlierBreaks = elapsedBeforeCurrentRest - drivingAlreadyInInterval;
-        if (timeAvailableForEarlierBreaks < TimeSpan.Zero ||
-            (drivingAlreadyInInterval > continuousDriving &&
-             timeAvailableForEarlierBreaks < profile.MinimumQualifyingBreak))
+        if (timeAvailableForEarlierBreaks < TimeSpan.Zero)
         {
             return new(ScheduleFailure.InvalidDriverHistory);
+        }
+
+        var earlierDriving = drivingAlreadyInInterval - continuousDriving;
+        if (earlierDriving > TimeSpan.Zero)
+        {
+            var availableBreaks = timeAvailableForEarlierBreaks.Ticks / profile.MinimumQualifyingBreak.Ticks;
+            // Compare ceil(earlier driving / limit) with the available break count without multiplying.
+            if (profile.MaximumContinuousDriving == TimeSpan.Zero ||
+                (earlierDriving.Ticks - 1) / profile.MaximumContinuousDriving.Ticks >= availableBreaks)
+            {
+                return new(ScheduleFailure.InvalidDriverHistory);
+            }
         }
 
         var intervalDriving = drivingAlreadyInInterval;

@@ -89,6 +89,26 @@ public sealed class FictionalDrivingRulesTests
     }
 
     [Theory]
+    [InlineData(40, 60, false)]
+    [InlineData(40, 79, false)]
+    [InlineData(40, 80, true)]
+    [InlineData(41, 100, false)]
+    [InlineData(41, 101, true)]
+    public void AllEarlierQualifyingBreaksMustFitInTheElapsedInterval(
+        int priorDriving, int elapsed, bool feasible)
+    {
+        var profile = Profile with
+        {
+            MaximumContinuousDriving = Minutes(20),
+            IntervalStartsAt = Start.AddMinutes(-elapsed)
+        };
+
+        var result = Evaluate([], profile, priorDriving: priorDriving);
+
+        Assert.Equal(feasible ? new() : new(ScheduleFailure.InvalidDriverHistory), result);
+    }
+
+    [Theory]
     [InlineData(0, true)]
     [InlineData(1, false)]
     public void BreakNeverResetsDrivingAlreadyAccruedInTheInterval(int priorDriving, bool feasible)
