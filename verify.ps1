@@ -1,15 +1,92 @@
+param(
+    [string]$CandidateRoot = $PSScriptRoot,
+    [string]$Head = '',
+    [switch]$AllowLocalNuGetAuditUnavailable
+)
+
 $ErrorActionPreference = 'Stop'
-$tests = Join-Path $PSScriptRoot 'tests/RouteControl.Tests/RouteControl.Tests.csproj'
-dotnet test $tests --configuration Release
-if ($LASTEXITCODE -ne 0) { throw "Release build or tests failed: $LASTEXITCODE" }
+$structured = ![string]::IsNullOrWhiteSpace($Head)
+if ($structured -and $Head -cnotmatch '^[0-9a-f]{40}\z') { throw 'Invalid candidate head.' }
+$local = $AllowLocalNuGetAuditUnavailable -or $structured
+if ($local -and ($env:CI -eq 'true' -or $env:GITHUB_ACTIONS -eq 'true')) {
+    throw 'The local audit availability exception is not allowed in CI.'
+}
+if ($structured) {
+    $actualHead = & git -C $CandidateRoot rev-parse HEAD
+    if ($LASTEXITCODE -ne 0 -or $actualHead -cne $Head) { throw 'Verification head changed.' }
+}
+
+function Get-VerificationWarnings([object[]]$Output, [string]$Root) {
+    foreach ($entry in $Output) {
+        $line = [string]$entry
+        if ($line -notmatch '^(?<location>.+?)\s*:\s*warning\s+(?<code>[A-Z][A-Z0-9]{1,7}[0-9]{3,6})\s*:') { continue }
+        $code = $Matches.code
+        $path = $Matches.location -replace '\(\d+(?:,\d+){0,3}\)$',''
+        $location = 'verification'
+        try {
+            $absolute = if ([IO.Path]::IsPathRooted($path)) { [IO.Path]::GetFullPath($path) }
+                else { [IO.Path]::GetFullPath((Join-Path $Root $path)) }
+            $prefix = [IO.Path]::GetFullPath($Root).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+            $comparison = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+            $relative = if ($absolute.StartsWith($prefix, $comparison)) { $absolute.Substring($prefix.Length).Replace('\','/') } else { '../outside' }
+            if ($relative -match '^[A-Za-z0-9_. /-]{1,160}$' -and
+                $relative -ne '.' -and $relative -notmatch '(^|/)\.\.(/|$)') {
+                $location = $relative
+            }
+        } catch { }
+        # The raw compiler message may contain source literals or secrets.
+        # Emit a bounded, safe description rather than publishing raw logs.
+        $message = switch ($code) {
+            'NU1900' { 'Package vulnerability information could not be retrieved.' }
+            'CS1030' { 'An explicit compiler warning directive was reported.' }
+            'CS0618' { 'An obsolete API was used.' }
+            'CS8602' { 'A possibly null reference was dereferenced.' }
+            default { 'Verification reported a warning at this location; inspect the diagnostic code.' }
+        }
+        [pscustomobject]@{code=$code; message=$message; location=$location}
+    }
+}
+
+function Invoke-VerificationDotNet([string[]]$Arguments, [bool]$ShowOutput, [string]$Root) {
+    # Windows PowerShell turns redirected native stderr into ErrorRecords.
+    # Collect it without terminating early, then use the real process exit code.
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = & dotnet @Arguments 2>&1
+        $exitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    if ($ShowOutput) { $output | ForEach-Object { Write-Host $_ } }
+    if ($exitCode -ne 0) {
+        $tail = ($output | Select-Object -Last 15) -join [Environment]::NewLine
+        throw "Verification failed ($exitCode): $tail"
+    }
+    Get-VerificationWarnings $output $Root
+}
+
+# Ordinary warnings are not fatal. NU1900 is nonfatal only in explicit local mode. All actual advisory
+# severities, missing audit data in CI, and actual errors remain blocking. Even a healthy
+# local run is recorded as audit-pending: only strict CI clears that gate.
+$tests = Join-Path $CandidateRoot 'tests/RouteControl.Tests/RouteControl.Tests.csproj'
+$auditErrors = if ($local) { 'NU1901%3BNU1902%3BNU1903%3BNU1904%3BNU1905' } else { 'NU1900%3BNU1901%3BNU1902%3BNU1903%3BNU1904%3BNU1905' }
+$restoreArguments = @(
+    'restore', $tests, '--force-evaluate',
+    '-p:NuGetAudit=true', '-p:NuGetAuditMode=all', '-p:NuGetAuditLevel=low',
+    '-p:TreatWarningsAsErrors=false', '-p:NoWarn=',
+    "-p:WarningsAsErrors=$auditErrors"
+)
+$restoreWarnings = @(Invoke-VerificationDotNet $restoreArguments (!$structured) $CandidateRoot)
+$testWarnings = @(Invoke-VerificationDotNet @('test', $tests, '--configuration', 'Release', '--no-restore', '-p:TreatWarningsAsErrors=false') (!$structured) $CandidateRoot)
 
 $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
 $listener.Start()
 $port = $listener.LocalEndpoint.Port
 $listener.Stop()
 $baseUrl = "http://127.0.0.1:$port"
-$dll = Join-Path $PSScriptRoot 'src/RouteControl.Web/bin/Release/net10.0/RouteControl.Web.dll'
-$smokeDirectory = [System.IO.Directory]::CreateTempSubdirectory('routecontrol-smoke-')
+$dll = Join-Path $CandidateRoot 'src/RouteControl.Web/bin/Release/net10.0/RouteControl.Web.dll'
+$smokeDirectory = [System.IO.Directory]::CreateDirectory((Join-Path ([System.IO.Path]::GetTempPath()) ('routecontrol-smoke-' + [guid]::NewGuid().ToString('N'))))
 $launch = @{
     FilePath = (Get-Command dotnet).Source
     ArgumentList = @('"' + $dll + '"', '--urls', $baseUrl,
@@ -17,8 +94,10 @@ $launch = @{
         '--Authentication:Google:ClientId=', '--Authentication:Google:ClientSecret=')
     PassThru = $true
     WorkingDirectory = $smokeDirectory.FullName
+    RedirectStandardOutput = (Join-Path $smokeDirectory.FullName 'smoke.stdout')
+    RedirectStandardError = (Join-Path $smokeDirectory.FullName 'smoke.stderr')
 }
-if ($IsWindows) { $launch.WindowStyle = 'Hidden' }
+if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $launch.WindowStyle = 'Hidden' }
 $process = $null
 try {
     $process = Start-Process @launch
@@ -36,11 +115,11 @@ try {
         break
     }
     if (!$ok) { throw 'Application did not become ready.' }
-    $page = Invoke-WebRequest "$baseUrl/" -TimeoutSec 5
+    $page = Invoke-WebRequest "$baseUrl/" -TimeoutSec 5 -UseBasicParsing
     if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'RouteControl') {
         throw 'Unexpected home page response.'
     }
-    Write-Host 'Release build, integration tests and HTTP smoke tests passed.'
+    if (!$structured) { Write-Host 'Release build, integration tests and HTTP smoke tests passed.' }
 } finally {
     if ($null -ne $process -and !$process.HasExited) {
         Stop-Process -Id $process.Id -ErrorAction Stop
@@ -53,5 +132,14 @@ try {
         }
         [System.IO.Directory]::Delete($dataDirectory)
     }
+    [IO.File]::Delete((Join-Path $smokeDirectory.FullName 'smoke.stdout'))
+    [IO.File]::Delete((Join-Path $smokeDirectory.FullName 'smoke.stderr'))
     $smokeDirectory.Delete()
+}
+
+if ($structured) {
+    $unique = @($restoreWarnings + $testWarnings | Sort-Object -Property code,location,message -Unique)
+    @{version=2; head=$Head; status='audit-pending'; warnings=@($unique | Select-Object -First 20); warningsDropped=[Math]::Max(0, $unique.Count - 20)} | ConvertTo-Json -Depth 4 -Compress
+} elseif ($local) {
+    Write-Host 'Local audit availability exception enabled; strict CI audit still required.'
 }
