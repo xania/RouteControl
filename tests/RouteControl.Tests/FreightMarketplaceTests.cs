@@ -292,6 +292,71 @@ public sealed class FreightMarketplaceTests : IDisposable
         Assert.Equal(offer.Details, storedOffer.Details);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartupRejectsWindowsDevicePathsBeforeEitherStoreChanges(bool marketplaceAlias)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var identity = new ExternalIdentity("https://example.test", "synthetic-device-path");
+        var profile = new ExternalProfile("Synthetic Publisher", "publisher@example.test");
+        UserId publisher;
+        FreightOffer offer;
+        await using (var app = RouteControlApplication.Build(CreateBuilder("profiles.db")))
+        {
+            publisher = app.Services.GetRequiredService<IExternalSignIns>().GetOrCreate(identity, profile);
+            offer = app.Services.GetRequiredService<FreightMarketplace>().Publish(publisher, Draft());
+        }
+
+        var profilePath = Path.Combine(directory.FullName, "profiles.db");
+        var marketplaceDirectory = Path.Combine(directory.FullName, "market");
+        var marketplacePath = Path.Combine(marketplaceDirectory, "marketplace.db");
+        var profileBytes = File.ReadAllBytes(profilePath);
+        var marketplaceBytes = File.ReadAllBytes(marketplacePath);
+        var entries = Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories).Order().ToArray();
+        var aliasProfile = marketplaceAlias ? profilePath : @"\\?\" + marketplacePath + "-journal";
+        var aliasMarketplace = marketplaceAlias ? @"\\?\" + marketplaceDirectory : marketplaceDirectory;
+
+        var error = Assert.Throws<IOException>(() =>
+            RouteControlApplication.Build(CreateBuilder(aliasProfile, aliasMarketplace)));
+        Assert.Contains("Windows device paths", error.Message);
+        Assert.Equal(entries, Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories).Order().ToArray());
+        Assert.Equal(profileBytes, File.ReadAllBytes(profilePath));
+        Assert.Equal(marketplaceBytes, File.ReadAllBytes(marketplacePath));
+        await using var reopened = RouteControlApplication.Build(CreateBuilder("profiles.db"));
+        Assert.Equal(new UserProfile(publisher, profile.DisplayName, profile.Email),
+            reopened.Services.GetRequiredService<IUserProfiles>().Find(publisher));
+        var storedOffer = Assert.Single(reopened.Services.GetRequiredService<FreightMarketplace>().List());
+        Assert.Equal(offer.Id, storedOffer.Id);
+        Assert.Equal(offer.Details, storedOffer.Details);
+    }
+
+    [Fact]
+    public async Task ConcurrentPublicationAndListingTolerateDisappearingJournals()
+    {
+        var marketplace = OpenMarketplace();
+        var publishers = Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
+        {
+            var publisher = new UserId(Guid.NewGuid());
+            return Enumerable.Range(0, 12).Select(_ => marketplace.Publish(publisher, Draft()).Id).ToArray();
+        })).ToArray();
+        var readers = Enumerable.Range(0, 4).Select(readerIndex => Task.Run(() =>
+        {
+            for (var index = 0; index < 24; index++)
+            {
+                _ = marketplace.List();
+            }
+        })).ToArray();
+        var published = await Task.WhenAll(publishers);
+        await Task.WhenAll(readers);
+        var expected = published.SelectMany(ids => ids).OrderBy(id => id.Value).ToArray();
+        Assert.Equal(expected, marketplace.List().Select(offer => offer.Id).OrderBy(id => id.Value).ToArray());
+    }
+
     [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode,
         ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

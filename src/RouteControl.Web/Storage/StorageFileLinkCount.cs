@@ -16,10 +16,10 @@ internal static class StorageFileLinkCount
             if (GetFileInformationByHandleEx(handle, fileStandardInfo, out var info,
                     Marshal.SizeOf<WindowsFileInfo>()))
             {
-                return info.NumberOfLinks;
+                return RequireExistingLinkCount(info.NumberOfLinks, path);
             }
 
-            throw MetadataError();
+            throw MetadataError(path);
         }
 
         if (OperatingSystem.IsLinux())
@@ -29,7 +29,7 @@ internal static class StorageFileLinkCount
             const uint linkCount = 0x4;
             if (Statx(currentDirectory, path, noFollow, linkCount, out var info) != 0)
             {
-                throw MetadataError();
+                throw MetadataError(path);
             }
 
             if ((info.ReturnedMask & linkCount) == 0)
@@ -37,7 +37,7 @@ internal static class StorageFileLinkCount
                 throw new IOException("The filesystem did not report a SQLite storage file's hard link count.");
             }
 
-            return info.NumberOfLinks;
+            return RequireExistingLinkCount(info.NumberOfLinks, path);
         }
 
         if (OperatingSystem.IsMacOS())
@@ -47,17 +47,28 @@ internal static class StorageFileLinkCount
             var attributes = new MacAttributeList { BitmapCount = 5, FileAttributes = fileLinkCount };
             if (GetAttrList(path, in attributes, out var info, (nuint)Marshal.SizeOf<MacFileInfo>(), noFollow) != 0)
             {
-                throw MetadataError();
+                throw MetadataError(path);
             }
 
-            return info.NumberOfLinks;
+            return RequireExistingLinkCount(info.NumberOfLinks, path);
         }
 
         throw new PlatformNotSupportedException("SQLite storage hard link validation is unavailable on this platform.");
     }
 
-    private static IOException MetadataError() =>
-        new("Could not read SQLite storage file hard link metadata.", new Win32Exception(Marshal.GetLastPInvokeError()));
+    private static uint RequireExistingLinkCount(uint count, string path) => count == 0
+        ? throw new FileNotFoundException("SQLite storage file disappeared before metadata was read.", path)
+        : count;
+
+    private static IOException MetadataError(string path)
+    {
+        var error = Marshal.GetLastPInvokeError();
+        // Windows ERROR_FILE_NOT_FOUND and native ENOENT both use code 2.
+        // A journal can disappear between the attribute lookup and metadata read.
+        return error == 2
+            ? new FileNotFoundException("SQLite storage file disappeared before metadata was read.", path)
+            : new IOException("Could not read SQLite storage file hard link metadata.", new Win32Exception(error));
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct WindowsFileInfo

@@ -4,6 +4,8 @@ internal static class SqliteStoragePaths
 {
     public static void RequireSeparate(string profilePath, string marketplacePath)
     {
+        RejectDevicePath(profilePath);
+        RejectDevicePath(marketplacePath);
         var profileFiles = DatabaseFiles(profilePath).Select(path => path.Normalize());
         var marketplaceFiles = DatabaseFiles(marketplacePath).Select(path => path.Normalize());
         var comparer = StringComparer.OrdinalIgnoreCase;
@@ -18,6 +20,7 @@ internal static class SqliteStoragePaths
 
     public static void RejectLinks(string path)
     {
+        RejectDevicePath(path);
         foreach (var directory in RequiredDirectories(path))
         {
             RejectLink(directory);
@@ -26,6 +29,22 @@ internal static class SqliteStoragePaths
         foreach (var file in DatabaseFiles(path))
         {
             RejectLink(file, checkHardLinks: true);
+        }
+    }
+
+    private static void RejectDevicePath(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var windowsPath = path.Replace('/', '\\');
+        if (windowsPath.StartsWith(@"\\?\", StringComparison.Ordinal)
+            || windowsPath.StartsWith(@"\\.\", StringComparison.Ordinal)
+            || windowsPath.StartsWith(@"\??\", StringComparison.Ordinal))
+        {
+            throw new IOException("Windows device paths are forbidden in SQLite storage paths.");
         }
     }
 
