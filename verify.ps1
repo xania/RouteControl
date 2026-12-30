@@ -41,7 +41,7 @@ function Get-VerificationWarnings([object[]]$Output, [string]$Root) {
             'CS1030' { 'An explicit compiler warning directive was reported.' }
             'CS0618' { 'An obsolete API was used.' }
             'CS8602' { 'A possibly null reference was dereferenced.' }
-            default { 'Verification reported a warning at this location; inspect the diagnostic code.' }
+            default { 'Verification reported a warning at this location. Inspect the diagnostic code.' }
         }
         [pscustomobject]@{code=$code; message=$message; location=$location}
     }
@@ -108,7 +108,7 @@ if ($structured -and [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
             $testArguments += @('--filter', 'FilesystemCapability!=HardLink')
             $capabilityWarnings += [pscustomobject]@{
                 code='SH1001'
-                message='Local hard-link fixture creation was denied; mandatory full CI must run the tagged tests.'
+                message='Local hard-link fixture creation was denied. Mandatory full CI must run the tagged tests.'
                 location=$testLocation
             }
         }
