@@ -357,6 +357,46 @@ public sealed class FreightMarketplaceTests : IDisposable
         Assert.Equal(expected, marketplace.List().Select(offer => offer.Id).OrderBy(id => id.Value).ToArray());
     }
 
+    [Fact]
+    public void PhysicalDirectoryAliasesDetectSidecarAndAncestorCollisions()
+    {
+        var profiles = Path.Combine(directory.FullName, "profiles");
+        var market = Path.Combine(directory.FullName, "market");
+        Directory.CreateDirectory(profiles);
+        Directory.CreateDirectory(market);
+        var profileFile = Path.Combine(profiles, "marketplace.db-journal");
+        var marketplaceFile = Path.Combine(market, "marketplace.db");
+        var profileBytes = new byte[] { 1, 2, 3 };
+        var marketplaceBytes = new byte[] { 4, 5, 6 };
+        File.WriteAllBytes(profileFile, profileBytes);
+        File.WriteAllBytes(marketplaceFile, marketplaceBytes);
+
+        // Deterministic simulation of bind mounts exposing the same directory.
+        // No privileged mount operation is performed and no real databases touched.
+        string? SamePhysicalDirectory(string path) =>
+            path == profiles || path == market ? "synthetic-device:synthetic-directory" : null;
+        Assert.True(SqliteStoragePaths.HasPhysicalCollision(profileFile, marketplaceFile, SamePhysicalDirectory));
+        Assert.True(SqliteStoragePaths.HasPhysicalCollision(marketplaceFile, profileFile, SamePhysicalDirectory));
+        Assert.True(SqliteStoragePaths.HasPhysicalCollision(
+            Path.Combine(profiles, "marketplace.db-wal", "nested", "profiles.db"),
+            marketplaceFile, SamePhysicalDirectory));
+        Assert.False(SqliteStoragePaths.HasPhysicalCollision(
+            Path.Combine(profiles, "users.db"), marketplaceFile, SamePhysicalDirectory));
+        Assert.Equal(profileBytes, File.ReadAllBytes(profileFile));
+        Assert.Equal(marketplaceBytes, File.ReadAllBytes(marketplaceFile));
+    }
+
+    [Fact]
+    public void RealDirectoryIdentitiesAreStableAndDistinct()
+    {
+        var first = Directory.CreateDirectory(Path.Combine(directory.FullName, "first")).FullName;
+        var second = Directory.CreateDirectory(Path.Combine(directory.FullName, "second")).FullName;
+        var identity = StorageFileLinkCount.ReadDirectoryIdentity(first);
+        Assert.Equal(identity, StorageFileLinkCount.ReadDirectoryIdentity(first));
+        Assert.NotEqual(identity, StorageFileLinkCount.ReadDirectoryIdentity(second));
+    }
+
+
     [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode,
         ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -11,7 +11,8 @@ internal static class SqliteStoragePaths
         var comparer = StringComparer.OrdinalIgnoreCase;
         if (profileFiles.Intersect(marketplaceFiles, comparer).Any()
             || profileFiles.Intersect(RequiredDirectories(marketplacePath).Select(path => path.Normalize()), comparer).Any()
-            || marketplaceFiles.Intersect(RequiredDirectories(profilePath).Select(path => path.Normalize()), comparer).Any())
+            || marketplaceFiles.Intersect(RequiredDirectories(profilePath).Select(path => path.Normalize()), comparer).Any()
+            || HasPhysicalCollision(profilePath, marketplacePath, ExistingDirectoryIdentity))
         {
             throw new InvalidOperationException(
                 "Profile and marketplace storage must use separate SQLite database and sidecar paths that do not overlap required directories.");
@@ -30,6 +31,47 @@ internal static class SqliteStoragePaths
         {
             RejectLink(file, checkHardLinks: true);
         }
+    }
+
+    private static string? ExistingDirectoryIdentity(string path)
+    {
+        try
+        {
+            var attributes = File.GetAttributes(path);
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new IOException("Links are forbidden in SQLite storage paths.");
+            }
+
+            return (attributes & FileAttributes.Directory) != 0
+                ? StorageFileLinkCount.ReadDirectoryIdentity(path) : null;
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
+    private static IEnumerable<string> PhysicalPathKeys(string path, Func<string, string?> identity)
+    {
+        for (var ancestor = new DirectoryInfo(path); ancestor is not null; ancestor = ancestor.Parent)
+        {
+            var directoryId = identity(ancestor.FullName);
+            if (directoryId is not null)
+            {
+                yield return $"{directoryId}|{Path.GetRelativePath(ancestor.FullName, path).Normalize()}";
+            }
+        }
+    }
+
+    internal static bool HasPhysicalCollision(string profilePath, string marketplacePath, Func<string, string?> identity)
+    {
+        var profileFiles = DatabaseFiles(profilePath).SelectMany(path => PhysicalPathKeys(path, identity));
+        var marketplaceFiles = DatabaseFiles(marketplacePath).SelectMany(path => PhysicalPathKeys(path, identity));
+        var profileDirectories = RequiredDirectories(profilePath).SelectMany(path => PhysicalPathKeys(path, identity));
+        var marketplaceDirectories = RequiredDirectories(marketplacePath).SelectMany(path => PhysicalPathKeys(path, identity));
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        return profileFiles.Intersect(marketplaceFiles, comparer).Any()
+            || profileFiles.Intersect(marketplaceDirectories, comparer).Any()
+            || marketplaceFiles.Intersect(profileDirectories, comparer).Any();
     }
 
     private static void RejectDevicePath(string path)

@@ -56,6 +56,113 @@ internal static class StorageFileLinkCount
         throw new PlatformNotSupportedException("SQLite storage hard link validation is unavailable on this platform.");
     }
 
+    // Directory identity plus relative suffix detects mount/volume aliases
+    // even when textual paths differ and a file has only one hard link.
+    public static string ReadDirectoryIdentity(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            const uint readAttributes = 0x80;
+            const uint shareAll = 7;
+            const uint openExisting = 3;
+            const uint directoryAndNoFollow = 0x02200000;
+            using var handle = CreateFile(path, readAttributes, shareAll, IntPtr.Zero,
+                openExisting, directoryAndNoFollow, IntPtr.Zero);
+            if (handle.IsInvalid)
+            {
+                throw MetadataError(path);
+            }
+
+            const int fileIdInfo = 18;
+            if (!GetDirectoryFileId(handle, fileIdInfo, out var identity,
+                    Marshal.SizeOf<WindowsDirectoryInfo>()))
+            {
+                throw MetadataError(path);
+            }
+
+            return $"{identity.Volume:x16}:{identity.FileLow:x16}:{identity.FileHigh:x16}";
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            const int currentDirectory = -100;
+            const int noFollow = 0x100;
+            const uint inode = 0x100;
+            const uint type = 0x1;
+            if (Statx(currentDirectory, path, noFollow, inode | type, out var info) != 0)
+            {
+                throw MetadataError(path);
+            }
+
+            if ((info.ReturnedMask & (inode | type)) != (inode | type)
+                || (info.Mode & 0xf000) != 0x4000)
+            {
+                throw new IOException("The filesystem did not report a directory identity.");
+            }
+
+            return $"{info.DeviceMajor:x8}:{info.DeviceMinor:x8}:{info.Inode:x16}";
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            const uint filesystemId = 0x4;
+            const uint fileId = 0x02000000;
+            const uint returnedAttributes = 0x80000000;
+            const uint noFollowAndRealDevice = 0x201;
+            var attributes = new MacAttributeList
+            {
+                BitmapCount = 5,
+                CommonAttributes = filesystemId | fileId | returnedAttributes
+            };
+            if (GetDirectoryAttrList(path, in attributes, out var info,
+                    (nuint)Marshal.SizeOf<MacDirectoryInfo>(), noFollowAndRealDevice) != 0)
+            {
+                throw MetadataError(path);
+            }
+
+            if ((info.ReturnedCommon & (filesystemId | fileId)) != (filesystemId | fileId)
+                || info.Length < Marshal.SizeOf<MacDirectoryInfo>())
+            {
+                throw new IOException("The filesystem did not report a directory identity.");
+            }
+
+            return $"{info.FileSystemLow:x8}:{info.FileSystemHigh:x8}:{info.FileId:x16}";
+        }
+
+        throw new PlatformNotSupportedException("SQLite directory identity validation is unavailable on this platform.");
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowsDirectoryInfo
+    {
+        public ulong Volume;
+        public ulong FileLow;
+        public ulong FileHigh;
+    }
+
+    // getattrlist returns attributes aligned to four bytes, including file ID.
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    private struct MacDirectoryInfo
+    {
+        [FieldOffset(0)] public uint Length;
+        [FieldOffset(4)] public uint ReturnedCommon;
+        [FieldOffset(24)] public uint FileSystemLow;
+        [FieldOffset(28)] public uint FileSystemHigh;
+        [FieldOffset(32)] public ulong FileId;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security,
+        uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true, ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetDirectoryFileId(SafeFileHandle handle, int infoClass, out WindowsDirectoryInfo info, int size);
+
+    [DllImport("libSystem.B.dylib", EntryPoint = "getattrlist", SetLastError = true)]
+    private static extern int GetDirectoryAttrList([MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        in MacAttributeList attributes, out MacDirectoryInfo info, nuint size, uint options);
+
     private static uint RequireExistingLinkCount(uint count, string path) => count == 0
         ? throw new FileNotFoundException("SQLite storage file disappeared before metadata was read.", path)
         : count;
@@ -86,6 +193,10 @@ internal static class StorageFileLinkCount
     {
         [FieldOffset(0)] public uint ReturnedMask;
         [FieldOffset(16)] public uint NumberOfLinks;
+        [FieldOffset(28)] public ushort Mode;
+        [FieldOffset(32)] public ulong Inode;
+        [FieldOffset(136)] public uint DeviceMajor;
+        [FieldOffset(140)] public uint DeviceMinor;
     }
 
     [StructLayout(LayoutKind.Sequential)]
