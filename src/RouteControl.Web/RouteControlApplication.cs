@@ -16,10 +16,18 @@ public static class RouteControlApplication
         var configuration = builder.Configuration;
         var path = Path.GetFullPath(configuration["Storage:Path"] ?? "data/routecontrol.db",
             builder.Environment.ContentRootPath);
+        var marketplaceDirectory = Path.GetFullPath(configuration["Marketplace:Directory"] ?? "data/marketplace",
+            builder.Environment.ContentRootPath);
+        var marketplacePath = SqliteFreightOffers.DatabasePath(marketplaceDirectory);
+        SqliteStoragePaths.RequireSeparate(path, marketplacePath);
+
         var users = new SqliteUsers(path);
         users.Initialize();
         builder.Services.AddSingleton<IUserProfiles>(users);
         builder.Services.AddSingleton<IExternalSignIns>(users);
+
+        builder.Services.AddSingleton<IFreightOfferRepository>(_ => new SqliteFreightOffers(marketplaceDirectory));
+        builder.Services.AddSingleton<FreightMarketplace>();
 
         var authentication = builder.Services.AddAuthentication(ExternalAuthentication.SessionScheme);
         ExternalAuthentication.AddSession(authentication);
