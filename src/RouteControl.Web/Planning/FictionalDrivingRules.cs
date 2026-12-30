@@ -99,8 +99,18 @@ public static class FictionalDrivingRules
         if (input.Driver.DrivingSinceLastRest is not { } continuousDriving ||
             input.Driver.CurrentRest is not { } currentRest ||
             continuousDriving < TimeSpan.Zero || currentRest < TimeSpan.Zero ||
-            drivingAlreadyInInterval < TimeSpan.Zero ||
-            drivingAlreadyInInterval > elapsedInInterval - Min(currentRest, elapsedInInterval))
+            drivingAlreadyInInterval < TimeSpan.Zero)
+        {
+            return new(ScheduleFailure.InvalidDriverHistory);
+        }
+
+        // Earlier interval driving outside the continuous counter requires a completed
+        // break within the interval, separate from any current rest being credited below.
+        var elapsedBeforeCurrentRest = elapsedInInterval - Min(currentRest, elapsedInInterval);
+        var timeAvailableForEarlierBreaks = elapsedBeforeCurrentRest - drivingAlreadyInInterval;
+        if (timeAvailableForEarlierBreaks < TimeSpan.Zero ||
+            (drivingAlreadyInInterval > continuousDriving &&
+             timeAvailableForEarlierBreaks < profile.MinimumQualifyingBreak))
         {
             return new(ScheduleFailure.InvalidDriverHistory);
         }

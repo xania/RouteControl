@@ -65,6 +65,30 @@ public sealed class FictionalDrivingRulesTests
     }
 
     [Theory]
+    [InlineData(60, 0, false)]
+    [InlineData(40, 1, false)]
+    [InlineData(40, 0, true)]
+    public void ReducedContinuousDrivingRequiresTimeForAnEarlierBreak(
+        int priorDriving, int currentRest, bool feasible)
+    {
+        var result = Evaluate([Drive(60)], driver: new(TimeSpan.Zero, Minutes(currentRest)),
+            priorDriving: priorDriving);
+
+        Assert.Equal(feasible ? new() : new(ScheduleFailure.InvalidDriverHistory), result);
+    }
+
+    [Fact]
+    public void ContinuousDrivingCanStartBeforeTheInterval()
+    {
+        var profile = Profile with { IntervalStartsAt = Start.AddMinutes(-30) };
+        var driver = new DrivingRestState(Minutes(50), TimeSpan.Zero);
+
+        Assert.True(Evaluate([Drive(10)], profile, driver, priorDriving: 30).IsFeasible);
+        Assert.Equal(new(ScheduleFailure.ContinuousDrivingLimitExceeded, 0),
+            Evaluate([Drive(11)], profile, driver, priorDriving: 30));
+    }
+
+    [Theory]
     [InlineData(0, true)]
     [InlineData(1, false)]
     public void BreakNeverResetsDrivingAlreadyAccruedInTheInterval(int priorDriving, bool feasible)
