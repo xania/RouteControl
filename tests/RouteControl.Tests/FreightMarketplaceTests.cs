@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
@@ -206,6 +207,99 @@ public sealed class FreightMarketplaceTests : IDisposable
         Assert.Equal(publisher, storedOffer.Owner);
         Assert.Equal(offer.Details, storedOffer.Details);
     }
+
+    [Theory]
+    [InlineData("caf\u00e9/marketplace.db", "cafe\u0301", false)]
+    [InlineData("caf\u00e9/marketplace.db-journal", "cafe\u0301", false)]
+    [InlineData("cafe\u0301/marketplace.db-wal", "caf\u00e9", false)]
+    [InlineData("cafe\u0301/marketplace.db-shm/nested/profiles.db", "caf\u00e9", false)]
+    [InlineData("market/marketplace.db", "market", true)]
+    [InlineData("market/marketplace.db-journal", "market", true)]
+    [InlineData("market/marketplace.db-wal", "market", true)]
+    [InlineData("market/marketplace.db-shm", "market", true)]
+    [InlineData("profiles.db-journal", "market", true)]
+    public async Task StartupRejectsFilesystemAliasesWithoutChangingEitherStore(
+        string alias, string marketplaceDirectory, bool hardLink)
+    {
+        var identity = new ExternalIdentity("https://example.test", "synthetic-publisher");
+        var profile = new ExternalProfile("Synthetic Publisher", "publisher@example.test");
+        UserId publisher;
+        FreightOffer offer;
+        await using (var app = RouteControlApplication.Build(CreateBuilder("profiles.db")))
+        {
+            publisher = app.Services.GetRequiredService<IExternalSignIns>().GetOrCreate(identity, profile);
+            offer = app.Services.GetRequiredService<FreightMarketplace>().Publish(publisher, Draft());
+        }
+
+        var profilePath = Path.Combine(directory.FullName, "profiles.db");
+        var marketplacePath = Path.Combine(directory.FullName, "market", "marketplace.db");
+        var aliasPath = Path.Combine(directory.FullName, alias);
+        var profileBytes = File.ReadAllBytes(profilePath);
+        var marketplaceBytes = File.ReadAllBytes(marketplacePath);
+        var savedMarketplacePath = marketplacePath + ".saved";
+        if (aliasPath == marketplacePath)
+        {
+            File.Move(marketplacePath, savedMarketplacePath);
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(aliasPath)!);
+        if (hardLink)
+        {
+            var target = alias == "profiles.db-journal" ? marketplacePath : profilePath;
+            var created = OperatingSystem.IsWindows()
+                ? CreateHardLink(aliasPath, target, IntPtr.Zero)
+                : Link(target, aliasPath) == 0;
+            Assert.True(created, $"Hard-link fixture creation failed with error {Marshal.GetLastPInvokeError()}.");
+        }
+        else
+        {
+            File.Copy(profilePath, aliasPath);
+        }
+
+        var aliasBytes = File.ReadAllBytes(aliasPath);
+        var preservedMarketplacePath = aliasPath == marketplacePath ? savedMarketplacePath : marketplacePath;
+        var entries = Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories).Order().ToArray();
+        if (hardLink)
+        {
+            var exception = Assert.Throws<IOException>(() =>
+                RouteControlApplication.Build(CreateBuilder("profiles.db", marketplaceDirectory)));
+            Assert.Contains("exactly one hard link", exception.Message);
+        }
+        else
+        {
+            var exception = Assert.Throws<InvalidOperationException>(() =>
+                RouteControlApplication.Build(CreateBuilder(alias, marketplaceDirectory)));
+            Assert.Contains("separate SQLite database and sidecar paths", exception.Message);
+        }
+
+        Assert.Equal(entries, Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories).Order().ToArray());
+        Assert.Equal(aliasBytes, File.ReadAllBytes(aliasPath));
+        Assert.Equal(profileBytes, File.ReadAllBytes(profilePath));
+        Assert.Equal(marketplaceBytes, File.ReadAllBytes(preservedMarketplacePath));
+
+        File.Delete(aliasPath);
+        if (aliasPath == marketplacePath)
+        {
+            File.Move(savedMarketplacePath, marketplacePath);
+        }
+
+        await using var reopened = RouteControlApplication.Build(CreateBuilder("profiles.db"));
+        Assert.Equal(new UserProfile(publisher, profile.DisplayName, profile.Email),
+            reopened.Services.GetRequiredService<IUserProfiles>().Find(publisher));
+        var storedOffer = Assert.Single(reopened.Services.GetRequiredService<FreightMarketplace>().List());
+        Assert.Equal(offer.Id, storedOffer.Id);
+        Assert.Equal(publisher, storedOffer.Owner);
+        Assert.Equal(offer.Details, storedOffer.Details);
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode,
+        ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateHardLink(string newPath, string existingPath, IntPtr reserved);
+
+    [DllImport("libc", EntryPoint = "link", SetLastError = true)]
+    private static extern int Link([MarshalAs(UnmanagedType.LPUTF8Str)] string existingPath,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string newPath);
 
     private WebApplicationBuilder CreateBuilder(string profilePath, string marketplaceDirectory = "market")
     {
