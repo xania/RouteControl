@@ -20,8 +20,6 @@ public static class RouteControlApplication
             builder.Environment.ContentRootPath);
         var marketplacePath = SqliteFreightOffers.DatabasePath(marketplaceDirectory);
         SqliteStoragePaths.RequireSeparate(path, marketplacePath);
-        SqliteStoragePaths.RejectLinks(path);
-        SqliteStoragePaths.RejectLinks(marketplacePath);
 
         var users = new SqliteUsers(path);
         users.Initialize();

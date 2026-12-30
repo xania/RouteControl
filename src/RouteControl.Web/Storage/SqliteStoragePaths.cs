@@ -17,6 +17,44 @@ internal static class SqliteStoragePaths
             throw new InvalidOperationException(
                 "Profile and marketplace storage must use separate SQLite database and sidecar paths that do not overlap required directories.");
         }
+
+        RejectLinks(profilePath);
+        RejectLinks(marketplacePath);
+        RequireDistinctExistingFiles(profilePath, marketplacePath);
+    }
+
+    internal static bool HasPhysicalFileCollision(string profilePath, string marketplacePath, Func<string, string?> identity)
+    {
+        var profileFiles = DatabaseFiles(profilePath).Select(identity).OfType<string>();
+        var marketplaceFiles = DatabaseFiles(marketplacePath).Select(identity).OfType<string>();
+        return profileFiles.Intersect(marketplaceFiles, StringComparer.Ordinal).Any();
+    }
+
+    public static void RequireDistinctExistingFiles(string profilePath, string marketplacePath) =>
+        RequireDistinctExistingFiles(profilePath, marketplacePath, ExistingFileIdentity);
+
+    internal static void RequireDistinctExistingFiles(string profilePath, string marketplacePath, Func<string, string?> identity)
+    {
+        if (HasPhysicalFileCollision(profilePath, marketplacePath, identity))
+        {
+            throw new InvalidOperationException("Profile and marketplace storage must use separate physical SQLite files and sidecars.");
+        }
+    }
+
+    private static string? ExistingFileIdentity(string path)
+    {
+        try
+        {
+            var attributes = File.GetAttributes(path);
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new IOException("Links are forbidden in SQLite storage paths.");
+            }
+            return (attributes & FileAttributes.Directory) == 0
+                ? StorageFileLinkCount.ReadIdentity(path, directory: false) : null;
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
     }
 
     public static void RejectLinks(string path)

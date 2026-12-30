@@ -397,6 +397,35 @@ public sealed class FreightMarketplaceTests : IDisposable
     }
 
 
+    [Fact]
+    public void SingleFileMountAliasIsRejectedWithoutChangingEitherStore()
+    {
+        var profileDirectory = Directory.CreateDirectory(Path.Combine(directory.FullName, "profiles")).FullName;
+        var marketDirectory = Directory.CreateDirectory(Path.Combine(directory.FullName, "market")).FullName;
+        var profilePath = Path.Combine(profileDirectory, "profiles.db");
+        var marketPath = Path.Combine(marketDirectory, "marketplace.db");
+        var aliasPath = marketPath + "-journal";
+        var profileBytes = new byte[] { 1, 2, 3 };
+        var marketBytes = new byte[] { 4, 5, 6 };
+        File.WriteAllBytes(profilePath, profileBytes);
+        File.WriteAllBytes(marketPath, marketBytes);
+        File.WriteAllBytes(aliasPath, profileBytes);
+        Assert.NotEqual(StorageFileLinkCount.ReadDirectoryIdentity(profileDirectory),
+            StorageFileLinkCount.ReadDirectoryIdentity(marketDirectory));
+        Assert.NotEqual(StorageFileLinkCount.ReadIdentity(profilePath, directory: false),
+            StorageFileLinkCount.ReadIdentity(marketPath, directory: false));
+
+        string? FileMountAlias(string path) => path == profilePath || path == aliasPath
+            ? "synthetic-device:shared-file" : path == marketPath ? "synthetic-device:market-file" : null;
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            SqliteStoragePaths.RequireDistinctExistingFiles(profilePath, marketPath, FileMountAlias));
+        Assert.Contains("separate physical SQLite files", exception.Message);
+        Assert.Equal(profileBytes, File.ReadAllBytes(profilePath));
+        Assert.Equal(marketBytes, File.ReadAllBytes(marketPath));
+        Assert.Equal(profileBytes, File.ReadAllBytes(aliasPath));
+    }
+
+
     [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode,
         ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

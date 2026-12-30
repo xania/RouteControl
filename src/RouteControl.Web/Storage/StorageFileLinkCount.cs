@@ -50,6 +50,11 @@ internal static class StorageFileLinkCount
                 throw MetadataError(path);
             }
 
+            if (info.Length < Marshal.SizeOf<MacFileInfo>())
+            {
+                throw new IOException("The filesystem did not report a SQLite storage file hard link count.");
+            }
+
             return RequireExistingLinkCount(info.NumberOfLinks, path);
         }
 
@@ -58,7 +63,9 @@ internal static class StorageFileLinkCount
 
     // Directory identity plus relative suffix detects mount/volume aliases
     // even when textual paths differ and a file has only one hard link.
-    public static string ReadDirectoryIdentity(string path)
+    public static string ReadDirectoryIdentity(string path) => ReadIdentity(path, directory: true);
+
+    public static string ReadIdentity(string path, bool directory)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -95,9 +102,9 @@ internal static class StorageFileLinkCount
             }
 
             if ((info.ReturnedMask & (inode | type)) != (inode | type)
-                || (info.Mode & 0xf000) != 0x4000)
+                || (info.Mode & 0xf000) != (directory ? 0x4000 : 0x8000))
             {
-                throw new IOException("The filesystem did not report a directory identity.");
+                throw new IOException("The filesystem did not report the required storage object identity.");
             }
 
             return $"{info.DeviceMajor:x8}:{info.DeviceMinor:x8}:{info.Inode:x16}";
@@ -123,7 +130,7 @@ internal static class StorageFileLinkCount
             if ((info.ReturnedCommon & (filesystemId | fileId)) != (filesystemId | fileId)
                 || info.Length < Marshal.SizeOf<MacDirectoryInfo>())
             {
-                throw new IOException("The filesystem did not report a directory identity.");
+                throw new IOException("The filesystem did not report the required storage object identity.");
             }
 
             return $"{info.FileSystemLow:x8}:{info.FileSystemHigh:x8}:{info.FileId:x16}";
