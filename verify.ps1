@@ -69,7 +69,17 @@ function Invoke-VerificationDotNet([string[]]$Arguments, [bool]$ShowOutput, [str
 # Ordinary warnings are not fatal. NU1900 is nonfatal only in explicit local mode. All actual advisory
 # severities, missing audit data in CI, and actual errors remain blocking. Even a healthy
 # local run is recorded as audit-pending: only strict CI clears that gate.
-$tests = Join-Path $CandidateRoot 'tests/RouteControl.Tests/RouteControl.Tests.csproj'
+# Resolve the existing single test and web project by their layout, not their
+# product name. A repository rename must not invalidate the pinned verifier.
+$testProjects = @(Get-ChildItem -Path (Join-Path $CandidateRoot 'tests/*/*.csproj') -File)
+$webProjects = @(Get-ChildItem -Path (Join-Path $CandidateRoot 'src/*/*.Web.csproj') -File)
+if ($testProjects.Count -ne 1 -or $webProjects.Count -ne 1) {
+    throw 'Expected exactly one test project and one web project in the verification layout.'
+}
+$tests = $testProjects[0].FullName
+$web = $webProjects[0]
+$applicationName = $web.BaseName -replace '\.Web$',''
+$testLocation = $testProjects[0].FullName.Substring([IO.Path]::GetFullPath($CandidateRoot).TrimEnd('\','/').Length + 1).Replace('\','/')
 $auditErrors = if ($local) { 'NU1901%3BNU1902%3BNU1903%3BNU1904%3BNU1905' } else { 'NU1900%3BNU1901%3BNU1902%3BNU1903%3BNU1904%3BNU1905' }
 $restoreArguments = @(
     'restore', $tests, '--force-evaluate',
@@ -99,7 +109,7 @@ if ($structured -and [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
             $capabilityWarnings += [pscustomobject]@{
                 code='SH1001'
                 message='Local hard-link fixture creation was denied; mandatory full CI must run the tagged tests.'
-                location='tests/RouteControl.Tests/FreightMarketplaceTests.cs'
+                location=$testLocation
             }
         }
     } finally {
@@ -115,8 +125,8 @@ $listener.Start()
 $port = $listener.LocalEndpoint.Port
 $listener.Stop()
 $baseUrl = "http://127.0.0.1:$port"
-$dll = Join-Path $CandidateRoot 'src/RouteControl.Web/bin/Release/net10.0/RouteControl.Web.dll'
-$smokeDirectory = [System.IO.Directory]::CreateDirectory((Join-Path ([System.IO.Path]::GetTempPath()) ('routecontrol-smoke-' + [guid]::NewGuid().ToString('N'))))
+$dll = Join-Path $web.DirectoryName ("bin/Release/net10.0/" + $web.BaseName + ".dll")
+$smokeDirectory = [System.IO.Directory]::CreateDirectory((Join-Path ([System.IO.Path]::GetTempPath()) ('servicehub-smoke-' + [guid]::NewGuid().ToString('N'))))
 $launch = @{
     FilePath = (Get-Command dotnet).Source
     ArgumentList = @('"' + $dll + '"', '--urls', $baseUrl,
@@ -146,7 +156,7 @@ try {
     }
     if (!$ok) { throw 'Application did not become ready.' }
     $page = Invoke-WebRequest "$baseUrl/" -TimeoutSec 5 -UseBasicParsing
-    if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'RouteControl') {
+    if ($page.StatusCode -ne 200 -or $page.Content -notmatch [regex]::Escape($applicationName)) {
         throw 'Unexpected home page response.'
     }
     if (!$structured) { Write-Host 'Release build, integration tests and HTTP smoke tests passed.' }
