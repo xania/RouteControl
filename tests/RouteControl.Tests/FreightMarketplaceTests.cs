@@ -426,6 +426,33 @@ public sealed class FreightMarketplaceTests : IDisposable
     }
 
 
+    [Theory]
+    [InlineData("profiles.db", "market", "market/marketplace.db", true)]
+    [InlineData("profiles.db", "market/nested", "market", false)]
+    [InlineData("profiles.db", "market", "profiles.db", true)]
+    [InlineData("profiles/nested/profiles.db", "market", "profiles", false)]
+    public void InvalidStoragePathTypesAreRejectedBeforeEitherStoreInitializes(
+        string profilePath, string marketplaceDirectory, string invalidPath, bool directoryAtFile)
+    {
+        var invalid = Path.Combine(directory.FullName, invalidPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(invalid)!);
+        var contents = new byte[] { 7, 8, 9 };
+        if (directoryAtFile)
+            Directory.CreateDirectory(invalid);
+        else
+            File.WriteAllBytes(invalid, contents);
+        var entries = Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories).Order().ToArray();
+
+        Assert.Throws<IOException>(() => RouteControlApplication.Build(CreateBuilder(profilePath, marketplaceDirectory)));
+
+        Assert.Equal(entries, Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories).Order().ToArray());
+        if (directoryAtFile)
+            Assert.True(Directory.Exists(invalid));
+        else
+            Assert.Equal(contents, File.ReadAllBytes(invalid));
+    }
+
+
     [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode,
         ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

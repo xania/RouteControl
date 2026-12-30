@@ -149,7 +149,15 @@ internal static class SqliteStoragePaths
                 throw new IOException("Links are forbidden in SQLite storage paths.");
             }
 
-            if (checkHardLinks && (attributes & FileAttributes.Directory) == 0
+            var isDirectory = (attributes & FileAttributes.Directory) != 0;
+            if (checkHardLinks == isDirectory)
+            {
+                throw new IOException(checkHardLinks
+                    ? "SQLite storage file path must not be a directory."
+                    : "SQLite storage ancestor must be a directory.");
+            }
+
+            if (checkHardLinks
                 && StorageFileLinkCount.Read(candidate) != 1)
             {
                 throw new IOException("SQLite storage files must have exactly one hard link.");
