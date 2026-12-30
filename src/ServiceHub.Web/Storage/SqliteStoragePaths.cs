@@ -1,4 +1,4 @@
-namespace RouteControl.Storage;
+namespace ServiceHub.Storage;
 
 internal static class SqliteStoragePaths
 {

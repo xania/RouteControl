@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace RouteControl.Storage;
+namespace ServiceHub.Storage;
 
 internal static class StorageFileLinkCount
 {

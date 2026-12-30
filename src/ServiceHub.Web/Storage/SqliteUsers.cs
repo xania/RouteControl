@@ -1,8 +1,8 @@
 using Microsoft.Data.Sqlite;
-using RouteControl.Authentication;
-using RouteControl.Domain;
+using ServiceHub.Authentication;
+using ServiceHub.Domain;
 
-namespace RouteControl.Storage;
+namespace ServiceHub.Storage;
 
 internal sealed class SqliteUsers(string path) : IUserProfiles, IExternalSignIns
 {
@@ -39,7 +39,7 @@ internal sealed class SqliteUsers(string path) : IUserProfiles, IExternalSignIns
             case 1L:
                 break;
             default:
-                throw new InvalidOperationException("Unsupported RouteControl database version.");
+                throw new InvalidOperationException("Unsupported ServiceHub database version.");
         }
         transaction.Commit();
     }

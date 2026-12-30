@@ -3,17 +3,17 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using RouteControl.Authentication;
-using RouteControl.Domain;
-using RouteControl.Storage;
-using RouteControl.Web;
+using ServiceHub.Authentication;
+using ServiceHub.Domain;
+using ServiceHub.Storage;
+using ServiceHub.Web;
 using Xunit;
 
-namespace RouteControl.Tests;
+namespace ServiceHub.Tests;
 
 public sealed class FreightMarketplaceTests : IDisposable
 {
-    private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("routecontrol-marketplace-");
+    private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("servicehub-marketplace-");
     private static DateTimeOffset Pickup => new(2030, 5, 10, 10, 0, 0, TimeSpan.FromHours(2));
 
     [Fact]
@@ -121,7 +121,7 @@ public sealed class FreightMarketplaceTests : IDisposable
         var profile = new ExternalProfile("Synthetic Publisher", "publisher@example.test");
         UserId publisher;
         FreightOffer offer;
-        await using (var app = RouteControlApplication.Build(CreateBuilder("profiles.db")))
+        await using (var app = ServiceHubApplication.Build(CreateBuilder("profiles.db")))
         {
             publisher = app.Services.GetRequiredService<IExternalSignIns>().GetOrCreate(identity, profile);
             offer = app.Services.GetRequiredService<FreightMarketplace>().Publish(publisher, Draft());
@@ -140,7 +140,7 @@ public sealed class FreightMarketplaceTests : IDisposable
         File.Move(profilePath, conflictingPath);
 
         var exception = Assert.Throws<InvalidOperationException>(() =>
-            RouteControlApplication.Build(CreateBuilder($"market/../market/{configuredFile}")));
+            ServiceHubApplication.Build(CreateBuilder($"market/../market/{configuredFile}")));
         Assert.Contains("separate SQLite database and sidecar paths", exception.Message);
         Assert.Equal(profileBytes, File.ReadAllBytes(conflictingPath));
         var preservedMarketplacePath = conflictingPath == marketplacePath ? savedMarketplacePath : marketplacePath;
@@ -155,7 +155,7 @@ public sealed class FreightMarketplaceTests : IDisposable
         Assert.Equal(marketplaceBytes, File.ReadAllBytes(marketplacePath));
         Assert.Single(Directory.GetFiles(Path.GetDirectoryName(marketplacePath)!));
 
-        await using var reopened = RouteControlApplication.Build(CreateBuilder("profiles.db"));
+        await using var reopened = ServiceHubApplication.Build(CreateBuilder("profiles.db"));
         Assert.Equal(new UserProfile(publisher, profile.DisplayName, profile.Email),
             reopened.Services.GetRequiredService<IUserProfiles>().Find(publisher));
         var storedOffer = Assert.Single(reopened.Services.GetRequiredService<FreightMarketplace>().List());
@@ -180,7 +180,7 @@ public sealed class FreightMarketplaceTests : IDisposable
         var profile = new ExternalProfile("Synthetic Publisher", "publisher@example.test");
         UserId publisher;
         FreightOffer offer;
-        await using (var app = RouteControlApplication.Build(CreateBuilder("profiles.db")))
+        await using (var app = ServiceHubApplication.Build(CreateBuilder("profiles.db")))
         {
             publisher = app.Services.GetRequiredService<IExternalSignIns>().GetOrCreate(identity, profile);
             offer = app.Services.GetRequiredService<FreightMarketplace>().Publish(publisher, Draft());
@@ -193,13 +193,13 @@ public sealed class FreightMarketplaceTests : IDisposable
         var entries = Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories).Order().ToArray();
 
         var exception = Assert.Throws<InvalidOperationException>(() =>
-            RouteControlApplication.Build(CreateBuilder(conflictingProfilePath, conflictingMarketplaceDirectory)));
+            ServiceHubApplication.Build(CreateBuilder(conflictingProfilePath, conflictingMarketplaceDirectory)));
         Assert.Contains("do not overlap required directories", exception.Message);
         Assert.Equal(entries, Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories).Order().ToArray());
         Assert.Equal(profileBytes, File.ReadAllBytes(profilePath));
         Assert.Equal(marketplaceBytes, File.ReadAllBytes(marketplacePath));
 
-        await using var reopened = RouteControlApplication.Build(CreateBuilder("profiles.db"));
+        await using var reopened = ServiceHubApplication.Build(CreateBuilder("profiles.db"));
         Assert.Equal(new UserProfile(publisher, profile.DisplayName, profile.Email),
             reopened.Services.GetRequiredService<IUserProfiles>().Find(publisher));
         var storedOffer = Assert.Single(reopened.Services.GetRequiredService<FreightMarketplace>().List());
@@ -235,7 +235,7 @@ public sealed class FreightMarketplaceTests : IDisposable
         var profile = new ExternalProfile("Synthetic Publisher", "publisher@example.test");
         UserId publisher;
         FreightOffer offer;
-        await using (var app = RouteControlApplication.Build(CreateBuilder("profiles.db")))
+        await using (var app = ServiceHubApplication.Build(CreateBuilder("profiles.db")))
         {
             publisher = app.Services.GetRequiredService<IExternalSignIns>().GetOrCreate(identity, profile);
             offer = app.Services.GetRequiredService<FreightMarketplace>().Publish(publisher, Draft());
@@ -272,13 +272,13 @@ public sealed class FreightMarketplaceTests : IDisposable
         if (hardLink)
         {
             var exception = Assert.Throws<IOException>(() =>
-                RouteControlApplication.Build(CreateBuilder("profiles.db", marketplaceDirectory)));
+                ServiceHubApplication.Build(CreateBuilder("profiles.db", marketplaceDirectory)));
             Assert.Contains("exactly one hard link", exception.Message);
         }
         else
         {
             var exception = Assert.Throws<InvalidOperationException>(() =>
-                RouteControlApplication.Build(CreateBuilder(alias, marketplaceDirectory)));
+                ServiceHubApplication.Build(CreateBuilder(alias, marketplaceDirectory)));
             Assert.Contains("separate SQLite database and sidecar paths", exception.Message);
         }
 
@@ -293,7 +293,7 @@ public sealed class FreightMarketplaceTests : IDisposable
             File.Move(savedMarketplacePath, marketplacePath);
         }
 
-        await using var reopened = RouteControlApplication.Build(CreateBuilder("profiles.db"));
+        await using var reopened = ServiceHubApplication.Build(CreateBuilder("profiles.db"));
         Assert.Equal(new UserProfile(publisher, profile.DisplayName, profile.Email),
             reopened.Services.GetRequiredService<IUserProfiles>().Find(publisher));
         var storedOffer = Assert.Single(reopened.Services.GetRequiredService<FreightMarketplace>().List());
@@ -316,7 +316,7 @@ public sealed class FreightMarketplaceTests : IDisposable
         var profile = new ExternalProfile("Synthetic Publisher", "publisher@example.test");
         UserId publisher;
         FreightOffer offer;
-        await using (var app = RouteControlApplication.Build(CreateBuilder("profiles.db")))
+        await using (var app = ServiceHubApplication.Build(CreateBuilder("profiles.db")))
         {
             publisher = app.Services.GetRequiredService<IExternalSignIns>().GetOrCreate(identity, profile);
             offer = app.Services.GetRequiredService<FreightMarketplace>().Publish(publisher, Draft());
@@ -332,12 +332,12 @@ public sealed class FreightMarketplaceTests : IDisposable
         var aliasMarketplace = marketplaceAlias ? @"\\?\" + marketplaceDirectory : marketplaceDirectory;
 
         var error = Assert.Throws<IOException>(() =>
-            RouteControlApplication.Build(CreateBuilder(aliasProfile, aliasMarketplace)));
+            ServiceHubApplication.Build(CreateBuilder(aliasProfile, aliasMarketplace)));
         Assert.Contains("Windows device paths", error.Message);
         Assert.Equal(entries, Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories).Order().ToArray());
         Assert.Equal(profileBytes, File.ReadAllBytes(profilePath));
         Assert.Equal(marketplaceBytes, File.ReadAllBytes(marketplacePath));
-        await using var reopened = RouteControlApplication.Build(CreateBuilder("profiles.db"));
+        await using var reopened = ServiceHubApplication.Build(CreateBuilder("profiles.db"));
         Assert.Equal(new UserProfile(publisher, profile.DisplayName, profile.Email),
             reopened.Services.GetRequiredService<IUserProfiles>().Find(publisher));
         var storedOffer = Assert.Single(reopened.Services.GetRequiredService<FreightMarketplace>().List());
@@ -453,7 +453,7 @@ public sealed class FreightMarketplaceTests : IDisposable
             File.WriteAllBytes(invalid, contents);
         var entries = Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories).Order().ToArray();
 
-        Assert.Throws<IOException>(() => RouteControlApplication.Build(CreateBuilder(profilePath, marketplaceDirectory)));
+        Assert.Throws<IOException>(() => ServiceHubApplication.Build(CreateBuilder(profilePath, marketplaceDirectory)));
 
         Assert.Equal(entries, Directory.GetFileSystemEntries(directory.FullName, "*", SearchOption.AllDirectories).Order().ToArray());
         if (directoryAtFile)
@@ -472,11 +472,39 @@ public sealed class FreightMarketplaceTests : IDisposable
     private static extern int Link([MarshalAs(UnmanagedType.LPUTF8Str)] string existingPath,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string newPath);
 
-    private WebApplicationBuilder CreateBuilder(string profilePath, string marketplaceDirectory = "market")
+    [Fact]
+    public async Task RenamedProjectReopensBothDefaultStoresFromTheOldProjectDirectory()
+    {
+        var oldRoot = Directory.CreateDirectory(Path.Combine(directory.FullName, "RouteControl.Web")).FullName;
+        var newRoot = Directory.CreateDirectory(Path.Combine(directory.FullName, "ServiceHub.Web")).FullName;
+        var identity = new ExternalIdentity("https://example.test", "synthetic-publisher");
+        var profile = new ExternalProfile("Synthetic Publisher", "publisher@example.test");
+        UserId publisher;
+        FreightOffer offer;
+        await using (var app = ServiceHubApplication.Build(CreateBuilder(null, null, oldRoot)))
+        {
+            publisher = app.Services.GetRequiredService<IExternalSignIns>().GetOrCreate(identity, profile);
+            offer = app.Services.GetRequiredService<FreightMarketplace>().Publish(publisher, Draft());
+        }
+
+        await using var reopened = ServiceHubApplication.Build(CreateBuilder(null, null, newRoot));
+        Assert.Equal(new UserProfile(publisher, profile.DisplayName, profile.Email),
+            reopened.Services.GetRequiredService<IUserProfiles>().Find(publisher));
+        var storedOffer = Assert.Single(reopened.Services.GetRequiredService<FreightMarketplace>().List());
+        Assert.Equal(offer.Id, storedOffer.Id);
+        Assert.Equal(publisher, storedOffer.Owner);
+        Assert.Equal(offer.Details, storedOffer.Details);
+        Assert.False(Directory.Exists(Path.Combine(newRoot, "data")));
+        Assert.True(File.Exists(Path.Combine(oldRoot, "data", "routecontrol.db")));
+        Assert.True(File.Exists(Path.Combine(oldRoot, "data", "marketplace", "marketplace.db")));
+    }
+
+    private WebApplicationBuilder CreateBuilder(string? profilePath, string? marketplaceDirectory = "market",
+        string? contentRoot = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
-            ContentRootPath = directory.FullName,
+            ContentRootPath = contentRoot ?? directory.FullName,
             EnvironmentName = "Production"
         });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>

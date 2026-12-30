@@ -130,7 +130,7 @@ $smokeDirectory = [System.IO.Directory]::CreateDirectory((Join-Path ([System.IO.
 $launch = @{
     FilePath = (Get-Command dotnet).Source
     ArgumentList = @('"' + $dll + '"', '--urls', $baseUrl,
-        '--environment', 'Production', '--Storage:Path=data/routecontrol.db',
+        '--environment', 'Production', '--Storage:Path=data/smoke.db',
         '--Authentication:Google:ClientId=', '--Authentication:Google:ClientSecret=')
     PassThru = $true
     WorkingDirectory = $smokeDirectory.FullName

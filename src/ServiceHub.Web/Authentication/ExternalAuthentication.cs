@@ -3,9 +3,9 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Authentication.OAuth;
-using RouteControl.Domain;
+using ServiceHub.Domain;
 
-namespace RouteControl.Authentication;
+namespace ServiceHub.Authentication;
 
 internal static class ExternalAuthentication
 {

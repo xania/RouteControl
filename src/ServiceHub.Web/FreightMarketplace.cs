@@ -1,6 +1,6 @@
-using RouteControl.Domain;
+using ServiceHub.Domain;
 
-namespace RouteControl;
+namespace ServiceHub;
 
 public sealed class FreightMarketplace(IFreightOfferRepository offers)
 {

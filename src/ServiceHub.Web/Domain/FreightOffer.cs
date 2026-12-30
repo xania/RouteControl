@@ -1,7 +1,7 @@
 using System.Buffers;
 using System.Text;
 
-namespace RouteControl.Domain;
+namespace ServiceHub.Domain;
 
 public readonly record struct FreightOfferId(Guid Value);
 

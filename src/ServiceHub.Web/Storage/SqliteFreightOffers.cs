@@ -1,8 +1,8 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
-using RouteControl.Domain;
+using ServiceHub.Domain;
 
-namespace RouteControl.Storage;
+namespace ServiceHub.Storage;
 
 public sealed class SqliteFreightOffers : IFreightOfferRepository
 {
@@ -53,7 +53,7 @@ public sealed class SqliteFreightOffers : IFreightOfferRepository
                 using (command.ExecuteReader()) { }
                 break;
             default:
-                throw new InvalidOperationException("Expected a dedicated RouteControl marketplace database.");
+                throw new InvalidOperationException("Expected a dedicated ServiceHub marketplace database.");
         }
         transaction.Commit();
     }

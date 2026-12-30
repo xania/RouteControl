@@ -1,4 +1,4 @@
-namespace RouteControl.Domain;
+namespace ServiceHub.Domain;
 
 public readonly record struct UserId(Guid Value);
 

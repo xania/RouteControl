@@ -7,16 +7,16 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using RouteControl.Authentication;
-using RouteControl.Domain;
-using RouteControl.Web;
+using ServiceHub.Authentication;
+using ServiceHub.Domain;
+using ServiceHub.Web;
 using Xunit;
 
-namespace RouteControl.Tests;
+namespace ServiceHub.Tests;
 
 public sealed class SignInTests : IDisposable
 {
-    private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("routecontrol-tests-");
+    private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("servicehub-tests-");
 
     [Fact]
     public async Task AnonymousRequestsAndUncorrelatedCallbacksAreDenied()
@@ -97,7 +97,7 @@ public sealed class SignInTests : IDisposable
         {
             options.Backchannel = new HttpClient(new SimulatedGoogle());
         });
-        var app = RouteControlApplication.Build(builder);
+        var app = ServiceHubApplication.Build(builder);
         app.MapGet("/modules/example", () => "protected module");
         await app.StartAsync();
         return app;

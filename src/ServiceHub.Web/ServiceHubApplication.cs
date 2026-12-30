@@ -3,21 +3,34 @@ using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Authorization;
-using RouteControl.Authentication;
-using RouteControl.Domain;
-using RouteControl.Storage;
+using ServiceHub.Authentication;
+using ServiceHub.Domain;
+using ServiceHub.Storage;
 
-namespace RouteControl.Web;
+namespace ServiceHub.Web;
 
-public static class RouteControlApplication
+public static class ServiceHubApplication
 {
+    private static string DefaultStorageRoot(string contentRoot)
+    {
+        var root = contentRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (Path.GetFileName(root) != "ServiceHub.Web")
+            return contentRoot;
+
+        // Git leaves ignored data in the previous project directory across the rename.
+        var legacyRoot = Path.GetFullPath("../RouteControl.Web", contentRoot);
+        return Directory.Exists(Path.Combine(legacyRoot, "data")) ? legacyRoot : contentRoot;
+    }
+
     public static WebApplication Build(WebApplicationBuilder builder)
     {
         var configuration = builder.Configuration;
-        var path = Path.GetFullPath(configuration["Storage:Path"] ?? "data/routecontrol.db",
-            builder.Environment.ContentRootPath);
-        var marketplaceDirectory = Path.GetFullPath(configuration["Marketplace:Directory"] ?? "data/marketplace",
-            builder.Environment.ContentRootPath);
+        var contentRoot = builder.Environment.ContentRootPath;
+        var defaultStorageRoot = DefaultStorageRoot(contentRoot);
+        var path = Path.GetFullPath(configuration["Storage:Path"] ??
+            Path.Combine(defaultStorageRoot, "data/routecontrol.db"), contentRoot);
+        var marketplaceDirectory = Path.GetFullPath(configuration["Marketplace:Directory"] ??
+            Path.Combine(defaultStorageRoot, "data/marketplace"), contentRoot);
         var marketplacePath = SqliteFreightOffers.DatabasePath(marketplaceDirectory);
         SqliteStoragePaths.RequireSeparate(path, marketplacePath);
 
@@ -46,7 +59,7 @@ public static class RouteControlApplication
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
-        app.MapGet("/", () => Page("RouteControl", """<a href="/dashboard">Dashboard</a>"""))
+        app.MapGet("/", () => Page("ServiceHub", """<a href="/dashboard">Dashboard</a>"""))
             .AllowAnonymous();
         app.MapGet("/login", () => googleEnabled
             ? Page("Sign in", """<a href="/login/google">Sign in with Google</a>""")
@@ -71,7 +84,7 @@ public static class RouteControlApplication
 
         var name = HtmlEncoder.Default.Encode(profile.DisplayName ?? "");
         var email = HtmlEncoder.Default.Encode(profile.Email ?? "");
-        return Page("RouteControl dashboard", $"""
+        return Page("ServiceHub dashboard", $"""
             <h2>Your profile</h2>
             <dl><dt>Name</dt><dd>{name}</dd><dt>Email</dt><dd>{email}</dd></dl>
             """);

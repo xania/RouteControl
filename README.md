@@ -1,6 +1,6 @@
-# RouteControl
+# ServiceHub
 
-RouteControl is a .NET 10 application for freight route planning. The first
+ServiceHub is a .NET 10 application for freight route planning. The first
 increment supports Google sign-in and a private profile dashboard.
 
 ## Local development
@@ -9,14 +9,14 @@ Install the .NET 10 SDK and PowerShell 7.4 or later. Trust the ASP.NET Core
 development certificate once, then run the app on the documented local HTTPS URL.
 
     dotnet dev-certs https --trust
-    dotnet run --project src/RouteControl.Web -- --urls https://localhost:7043
+    dotnet run --project src/ServiceHub.Web -- --urls https://localhost:7043
 
 Open https://localhost:7043. The home page and `/health` are available without
 Google configuration. To enable sign-in, create a Google OAuth **Web application**
 client with `https://localhost:7043/signin-google` as an authorized redirect URI.
 Configure the Google consent screen for an external audience and make it available
 to the intended accounts. Google's Testing publication status limits access to
-its configured test users. RouteControl applies no email or domain allowlist.
+its configured test users. ServiceHub applies no email or domain allowlist.
 
 Set these environment variables in the process that runs the app. Supply the
 client secret through a private environment or secret manager.
@@ -27,6 +27,12 @@ client secret through a private environment or secret manager.
 | `Authentication__Google__ClientSecret` | Google OAuth web client secret |
 | `Storage__Path` | Optional SQLite file path. Defaults to `data/routecontrol.db` under the application content root. |
 | `Marketplace__Directory` | Optional directory for the global `marketplace.db` file. Defaults to `data/marketplace` under the application content root. |
+
+The default profile filename `routecontrol.db` is retained for compatibility.
+If the `ServiceHub.Web` content root has a sibling `RouteControl.Web/data`
+directory from an older checkout, both default stores continue to use that
+directory. Explicit storage settings still take precedence and resolve relative
+paths against the current content root.
 
 The app creates the database and initializes its schema on first start. Point
 subsequent runs at the same file to preserve profiles. Use a local writable disk.

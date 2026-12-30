@@ -1,6 +1,6 @@
-using RouteControl.Domain;
+using ServiceHub.Domain;
 
-namespace RouteControl.Authentication;
+namespace ServiceHub.Authentication;
 
 public sealed record ExternalIdentity(string Issuer, string Subject);
 
