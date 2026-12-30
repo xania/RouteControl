@@ -213,12 +213,22 @@ public sealed class FreightMarketplaceTests : IDisposable
     [InlineData("caf\u00e9/marketplace.db-journal", "cafe\u0301", false)]
     [InlineData("cafe\u0301/marketplace.db-wal", "caf\u00e9", false)]
     [InlineData("cafe\u0301/marketplace.db-shm/nested/profiles.db", "caf\u00e9", false)]
+    public Task StartupRejectsFilesystemAliasesWithoutChangingEitherStore(
+        string alias, string marketplaceDirectory, bool hardLink) =>
+        AssertFilesystemAliasesRejected(alias, marketplaceDirectory, hardLink);
+
+    [Theory]
+    [Trait("FilesystemCapability", "HardLink")]
     [InlineData("market/marketplace.db", "market", true)]
     [InlineData("market/marketplace.db-journal", "market", true)]
     [InlineData("market/marketplace.db-wal", "market", true)]
     [InlineData("market/marketplace.db-shm", "market", true)]
     [InlineData("profiles.db-journal", "market", true)]
-    public async Task StartupRejectsFilesystemAliasesWithoutChangingEitherStore(
+    public Task StartupRejectsHardLinkAliasesWithoutChangingEitherStore(
+        string alias, string marketplaceDirectory, bool hardLink) =>
+        AssertFilesystemAliasesRejected(alias, marketplaceDirectory, hardLink);
+
+    private async Task AssertFilesystemAliasesRejected(
         string alias, string marketplaceDirectory, bool hardLink)
     {
         var identity = new ExternalIdentity("https://example.test", "synthetic-publisher");
