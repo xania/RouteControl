@@ -473,7 +473,7 @@ public sealed class FreightMarketplaceTests : IDisposable
         [MarshalAs(UnmanagedType.LPUTF8Str)] string newPath);
 
     [Fact]
-    public async Task RenamedProjectReopensBothDefaultStoresFromTheOldProjectDirectory()
+    public async Task RenamedProjectReopensAllDefaultStoresFromTheOldProjectDirectory()
     {
         var oldRoot = Directory.CreateDirectory(Path.Combine(directory.FullName, "RouteControl.Web")).FullName;
         var newRoot = Directory.CreateDirectory(Path.Combine(directory.FullName, "ServiceHub.Web")).FullName;
@@ -481,10 +481,21 @@ public sealed class FreightMarketplaceTests : IDisposable
         var profile = new ExternalProfile("Synthetic Publisher", "publisher@example.test");
         UserId publisher;
         FreightOffer offer;
+        var workspaceId = new WorkspaceId(Guid.NewGuid());
         await using (var app = ServiceHubApplication.Build(CreateBuilder(null, null, oldRoot)))
         {
             publisher = app.Services.GetRequiredService<IExternalSignIns>().GetOrCreate(identity, profile);
             offer = app.Services.GetRequiredService<FreightMarketplace>().Publish(publisher, Draft());
+            var registry = app.Services.GetRequiredService<SqliteUsers>();
+            app.Services.GetRequiredService<IWorkspaceStorage>().Provision(workspaceId);
+            registry.RegisterWorkspace(publisher, workspaceId, "Synthetic Workspace");
+            Assert.True(registry.SelectWorkspace(publisher, workspaceId));
+            var initialWorkspace = app.Services.GetRequiredService<WorkspaceAccess>().Open(publisher, workspaceId)
+                ?? throw new InvalidOperationException("Synthetic workspace could not be opened.");
+            using var database = initialWorkspace.Database;
+            using var command = database.CreateCommand();
+            command.CommandText = "CREATE TABLE synthetic_records (value TEXT NOT NULL); INSERT INTO synthetic_records VALUES ('legacy workspace value');";
+            command.ExecuteNonQuery();
         }
 
         await using var reopened = ServiceHubApplication.Build(CreateBuilder(null, null, newRoot));
@@ -494,6 +505,18 @@ public sealed class FreightMarketplaceTests : IDisposable
         Assert.Equal(offer.Id, storedOffer.Id);
         Assert.Equal(publisher, storedOffer.Owner);
         Assert.Equal(offer.Details, storedOffer.Details);
+        var access = reopened.Services.GetRequiredService<WorkspaceAccess>();
+        var workspace = access.Open(publisher, workspaceId)
+            ?? throw new InvalidOperationException("Legacy workspace could not be reopened.");
+        Assert.Equal(new WorkspaceMembership(workspaceId, "Synthetic Workspace", "administrator", true), workspace.Membership);
+        using (var database = workspace.Database)
+        using (var command = database.CreateCommand())
+        {
+            command.CommandText = "SELECT value FROM synthetic_records";
+            Assert.Equal("legacy workspace value", command.ExecuteScalar());
+        }
+        Assert.Null(access.Open(new UserId(Guid.NewGuid()), workspaceId));
+        Assert.True(File.Exists(Path.Combine(oldRoot, "data", "workspaces", workspaceId.ToString(), "workspace.db")));
         Assert.False(Directory.Exists(Path.Combine(newRoot, "data")));
         Assert.True(File.Exists(Path.Combine(oldRoot, "data", "routecontrol.db")));
         Assert.True(File.Exists(Path.Combine(oldRoot, "data", "marketplace", "marketplace.db")));
