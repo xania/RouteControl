@@ -38,6 +38,10 @@ public static class RouteControlApplication
         builder.Services.AddSingleton<IWorkspaceStorage>(new SqliteWorkspaceStorage(workspaceRoot, path, marketplacePath));
         builder.Services.AddSingleton<WorkspaceAccess>();
         builder.Services.AddAntiforgery();
+        if (builder.Environment.IsDevelopment())
+        {
+            builder.Services.AddTransient<IInvitationEmailTransport, PreviewInvitationEmailTransport>();
+        }
 
         builder.Services.AddSingleton<IFreightOfferRepository>(_ => new SqliteFreightOffers(marketplaceDirectory));
         builder.Services.AddSingleton<FreightMarketplace>();
@@ -64,13 +68,14 @@ public static class RouteControlApplication
         app.MapGet("/login", () => googleEnabled
             ? Page("Sign in", """<a href="/login/google">Sign in with Google</a>""")
             : Page("Sign in", "<p>Google sign-in is not configured.</p>")).AllowAnonymous();
-        app.MapGet("/login/google", () => googleEnabled
-            ? Results.Challenge(new AuthenticationProperties { RedirectUri = "/dashboard" },
+        app.MapGet("/login/google", (HttpContext context) => googleEnabled
+            ? Results.Challenge(new AuthenticationProperties { RedirectUri = InvitationEndpoints.SignInDestination(context) },
                 [GoogleDefaults.AuthenticationScheme])
             : Results.StatusCode(StatusCodes.Status503ServiceUnavailable)).AllowAnonymous();
         app.MapGet("/dashboard", Dashboard).RequireAuthorization();
         app.MapGet("/profile", Profile).RequireAuthorization();
         WorkspaceEndpoints.Map(app);
+        InvitationEndpoints.Map(app);
         return app;
     }
 
@@ -114,7 +119,7 @@ public static class RouteControlApplication
             !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 
-    private static IResult Page(string heading, string body) =>
+    internal static IResult Page(string heading, string body) =>
         Results.Content($"""
             <!doctype html>
             <html lang="en">

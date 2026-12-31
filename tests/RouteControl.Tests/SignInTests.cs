@@ -78,7 +78,7 @@ public sealed partial class SignInTests : IDisposable
         Assert.Equal(alice, await GetProfile(restartedClient, newCookie));
     }
 
-    private async Task<WebApplication> Start(string? externalStorageDirectory = null)
+    private async Task<WebApplication> Start(string? externalStorageDirectory = null, bool invitations = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -101,6 +101,11 @@ public sealed partial class SignInTests : IDisposable
             ["Authentication:Google:ClientId"] = "simulated-client",
             ["Authentication:Google:ClientSecret"] = "simulated-secret"
         });
+        if (invitations)
+        {
+            builder.Configuration["Invitations:Origin"] = "https://localhost";
+            builder.Services.AddTransient<IInvitationEmailTransport, PreviewInvitationEmailTransport>();
+        }
         builder.WebHost.UseTestServer();
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
         builder.Services.PostConfigure<GoogleOptions>(GoogleDefaults.AuthenticationScheme, options =>
@@ -114,9 +119,9 @@ public sealed partial class SignInTests : IDisposable
         return app;
     }
 
-    private static async Task<string> SignIn(HttpClient client, string code)
+    private static async Task<string> SignIn(HttpClient client, string code, string? pendingInvitation = null)
     {
-        using var challenge = await client.GetAsync("https://localhost/login/google");
+        using var challenge = await Get(client, "/login/google", pendingInvitation ?? "");
         Assert.Equal(HttpStatusCode.Redirect, challenge.StatusCode);
         var destination = challenge.Headers.Location!;
         Assert.Equal("accounts.google.com", destination.Host);
@@ -127,7 +132,7 @@ public sealed partial class SignInTests : IDisposable
 
         using var callback = await Get(client, $"/signin-google?code={code}&state={state}", correlation);
         Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
-        Assert.Equal("/dashboard", callback.Headers.Location!.OriginalString);
+        Assert.Equal(pendingInvitation is null ? "/dashboard" : "/invitations/accept", callback.Headers.Location!.OriginalString);
         return callback.Headers.GetValues("Set-Cookie")
             .Single(cookie => cookie.StartsWith(".AspNetCore.Cookies=", StringComparison.Ordinal))
             .Split(';')[0];
@@ -143,7 +148,10 @@ public sealed partial class SignInTests : IDisposable
     private static async Task<HttpResponseMessage> Get(HttpClient client, string path, string cookie)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "https://localhost" + path);
-        request.Headers.Add("Cookie", cookie);
+        if (!string.IsNullOrEmpty(cookie))
+        {
+            request.Headers.Add("Cookie", cookie);
+        }
         return await client.SendAsync(request);
     }
 
