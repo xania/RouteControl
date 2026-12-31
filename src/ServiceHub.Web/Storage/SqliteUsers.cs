@@ -4,12 +4,13 @@ using ServiceHub.Domain;
 
 namespace ServiceHub.Storage;
 
-internal sealed class SqliteUsers(string path) : IUserProfiles, IExternalSignIns
+internal sealed partial class SqliteUsers(string path) : IUserProfiles, IExternalSignIns
 {
     private readonly string connectionString = new SqliteConnectionStringBuilder
     {
         DataSource = path,
-        Pooling = false
+        Pooling = false,
+        ForeignKeys = true
     }.ToString();
 
     public void Initialize()
@@ -20,7 +21,8 @@ internal sealed class SqliteUsers(string path) : IUserProfiles, IExternalSignIns
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "PRAGMA user_version";
-        switch (command.ExecuteScalar())
+        var version = (long)command.ExecuteScalar()!;
+        switch (version)
         {
             case 0L:
                 command.CommandText = """
@@ -37,9 +39,33 @@ internal sealed class SqliteUsers(string path) : IUserProfiles, IExternalSignIns
                 command.ExecuteNonQuery();
                 break;
             case 1L:
+            case 2L:
                 break;
             default:
                 throw new InvalidOperationException("Unsupported ServiceHub database version.");
+        }
+        if (version < 2)
+        {
+            command.CommandText = """
+                CREATE TABLE workspaces (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL
+                );
+                CREATE TABLE memberships (
+                    user_id TEXT NOT NULL REFERENCES users(id),
+                    workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+                    role TEXT NOT NULL CHECK (role IN ('administrator', 'member')),
+                    PRIMARY KEY (user_id, workspace_id)
+                );
+                CREATE TABLE workspace_selections (
+                    user_id TEXT PRIMARY KEY NOT NULL,
+                    workspace_id TEXT NOT NULL,
+                    FOREIGN KEY (user_id, workspace_id)
+                        REFERENCES memberships(user_id, workspace_id) ON DELETE CASCADE
+                );
+                PRAGMA user_version = 2;
+                """;
+            command.ExecuteNonQuery();
         }
         transaction.Commit();
     }

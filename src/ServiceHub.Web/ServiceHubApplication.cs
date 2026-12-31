@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Authorization;
@@ -31,13 +32,25 @@ public static class ServiceHubApplication
             Path.Combine(defaultStorageRoot, "data/routecontrol.db"), contentRoot);
         var marketplaceDirectory = Path.GetFullPath(configuration["Marketplace:Directory"] ??
             Path.Combine(defaultStorageRoot, "data/marketplace"), contentRoot);
+        var workspaceRoot = Path.GetFullPath(configuration["Storage:WorkspaceRoot"] ??
+            Path.Combine(defaultStorageRoot, "data/workspaces"), contentRoot);
+        var webRoot = builder.Environment.WebRootPath ?? Path.Combine(contentRoot, "wwwroot");
         var marketplacePath = SqliteFreightOffers.DatabasePath(marketplaceDirectory);
         SqliteStoragePaths.RequireSeparate(path, marketplacePath);
-
+        if (IsWithin(webRoot, workspaceRoot) || IsWithin(workspaceRoot, webRoot) ||
+            IsWithin(workspaceRoot, marketplaceDirectory) || IsWithin(marketplaceDirectory, workspaceRoot) ||
+            new[] { path, path + "-journal", path + "-wal", path + "-shm" }.Any(file => IsWithin(workspaceRoot, file)))
+        {
+            throw new InvalidOperationException("Workspace storage must be separate from public files, the central database and the marketplace.");
+        }
         var users = new SqliteUsers(path);
         users.Initialize();
         builder.Services.AddSingleton<IUserProfiles>(users);
         builder.Services.AddSingleton<IExternalSignIns>(users);
+        builder.Services.AddSingleton(users);
+        builder.Services.AddSingleton<IWorkspaceStorage>(new SqliteWorkspaceStorage(workspaceRoot, path, marketplacePath));
+        builder.Services.AddSingleton<WorkspaceAccess>();
+        builder.Services.AddAntiforgery();
 
         builder.Services.AddSingleton<IFreightOfferRepository>(_ => new SqliteFreightOffers(marketplaceDirectory));
         builder.Services.AddSingleton<FreightMarketplace>();
@@ -70,13 +83,14 @@ public static class ServiceHubApplication
             : Results.StatusCode(StatusCodes.Status503ServiceUnavailable)).AllowAnonymous();
         app.MapGet("/dashboard", Dashboard).RequireAuthorization();
         app.MapGet("/profile", Profile).RequireAuthorization();
+        WorkspaceEndpoints.Map(app);
         return app;
     }
 
-    private static IResult Dashboard(ClaimsPrincipal principal, IUserProfiles users, HttpResponse response)
+    private static IResult Dashboard(HttpContext context, SqliteUsers users, IAntiforgery antiforgery)
     {
-        response.Headers.CacheControl = "no-store";
-        var profile = CurrentProfile(principal, users);
+        context.Response.Headers.CacheControl = "no-store";
+        var profile = CurrentProfile(context.User, users);
         if (profile is null)
         {
             return Results.NotFound();
@@ -84,9 +98,12 @@ public static class ServiceHubApplication
 
         var name = HtmlEncoder.Default.Encode(profile.DisplayName ?? "");
         var email = HtmlEncoder.Default.Encode(profile.Email ?? "");
+        var workspaces = WorkspaceEndpoints.Controls(users.ListWorkspaces(profile.Id),
+            antiforgery.GetAndStoreTokens(context));
         return Page("ServiceHub dashboard", $"""
             <h2>Your profile</h2>
             <dl><dt>Name</dt><dd>{name}</dd><dt>Email</dt><dd>{email}</dd></dl>
+            {workspaces}
             """);
     }
 
@@ -97,10 +114,18 @@ public static class ServiceHubApplication
         return profile is null ? Results.NotFound() : Results.Ok(profile);
     }
 
+    internal static UserId? CurrentUser(ClaimsPrincipal principal) =>
+        Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? new UserId(id) : null;
+
     private static UserProfile? CurrentProfile(ClaimsPrincipal principal, IUserProfiles users) =>
-        Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
-            ? users.Find(new UserId(id))
-            : null;
+        CurrentUser(principal) is { } id ? users.Find(id) : null;
+
+    private static bool IsWithin(string directory, string path)
+    {
+        var relative = Path.GetRelativePath(directory, path);
+        return !Path.IsPathRooted(relative) && relative != ".." &&
+            !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
 
     private static IResult Page(string heading, string body) =>
         Results.Content($"""
