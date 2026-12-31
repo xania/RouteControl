@@ -108,6 +108,21 @@ public sealed class FictionalDrivingRulesTests
         Assert.Equal(feasible ? new() : new(ScheduleFailure.InvalidDriverHistory), result);
     }
 
+    [Fact]
+    public void HistoricalBreakRequiresAtLeastOneQualifyingRestLocation()
+    {
+        Assert.Equal(new(ScheduleFailure.InvalidDriverHistory),
+            Evaluate([], priorDriving: 40, restLocations: []));
+        Assert.True(Evaluate([], priorDriving: 40, restLocations: ["rest-stop"]).IsFeasible);
+    }
+
+    [Fact]
+    public void EmptyRestLocationsAllowHistoryWithoutAnyRequiredBreak()
+    {
+        var driver = new DrivingRestState(Minutes(40), TimeSpan.Zero);
+        Assert.True(Evaluate([Drive(20)], driver: driver, priorDriving: 40, restLocations: []).IsFeasible);
+    }
+
     [Theory]
     [InlineData(0, true)]
     [InlineData(1, false)]
@@ -144,7 +159,8 @@ public sealed class FictionalDrivingRulesTests
         FictionalRuleProfile? profile = null,
         DrivingRestState? driver = null,
         int priorDriving = 0,
-        PlanningAvailability? availability = null)
+        PlanningAvailability? availability = null,
+        ImmutableArray<string>? restLocations = null)
     {
         var input = new SingleTruckPlanningInput(
             new("rest-stop", Start),
@@ -152,7 +168,7 @@ public sealed class FictionalDrivingRulesTests
             driver ?? new(TimeSpan.Zero, TimeSpan.Zero),
             new(null, []));
         return FictionalDrivingRules.Evaluate(profile ?? Profile, input, Minutes(priorDriving),
-            schedule, ["rest-stop"]);
+            schedule, restLocations ?? ["rest-stop"]);
     }
 
     private static ScheduleSegment Drive(int minutes, string destination = "delivery") =>

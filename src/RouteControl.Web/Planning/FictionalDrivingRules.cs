@@ -118,7 +118,7 @@ public static class FictionalDrivingRules
         {
             var availableBreaks = timeAvailableForEarlierBreaks.Ticks / profile.MinimumQualifyingBreak.Ticks;
             // Compare ceil(earlier driving / limit) with the available break count without multiplying.
-            if (profile.MaximumContinuousDriving == TimeSpan.Zero ||
+            if (restLocations.IsEmpty || profile.MaximumContinuousDriving == TimeSpan.Zero ||
                 (earlierDriving.Ticks - 1) / profile.MaximumContinuousDriving.Ticks >= availableBreaks)
             {
                 return new(ScheduleFailure.InvalidDriverHistory);
