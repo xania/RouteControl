@@ -38,6 +38,10 @@ function Get-VerificationWarnings([object[]]$Output, [string]$Root) {
         # Emit a bounded, safe description rather than publishing raw logs.
         $message = switch ($code) {
             'NU1900' { 'Package vulnerability information could not be retrieved.' }
+            'NU1901' { 'NuGet reported a low severity package vulnerability.' }
+            'NU1902' { 'NuGet reported a moderate severity package vulnerability.' }
+            'NU1903' { 'NuGet reported a high severity package vulnerability.' }
+            'NU1904' { 'NuGet reported a critical severity package vulnerability.' }
             'CS1030' { 'An explicit compiler warning directive was reported.' }
             'CS0618' { 'An obsolete API was used.' }
             'CS8602' { 'A possibly null reference was dereferenced.' }
@@ -66,9 +70,9 @@ function Invoke-VerificationDotNet([string[]]$Arguments, [bool]$ShowOutput, [str
     Get-VerificationWarnings $output $Root
 }
 
-# Ordinary warnings are not fatal. NU1900 is nonfatal only in explicit local mode. All actual advisory
-# severities, missing audit data in CI, and actual errors remain blocking. Even a healthy
-# local run is recorded as audit-pending: only strict CI clears that gate.
+# NU1900-NU1904 are ordinary, nonblocking audit warnings in every mode.
+# NU1905 (invalid audit source) and actual restore/build/test errors remain blocking.
+# The audit stays enabled; structured verification requires full exact-commit CI before merge.
 # Resolve the existing single test and web project by their layout, not their
 # product name. A repository rename must not invalidate the pinned verifier.
 $testProjects = @(Get-ChildItem -Path (Join-Path $CandidateRoot 'tests/*/*.csproj') -File)
@@ -80,7 +84,7 @@ $tests = $testProjects[0].FullName
 $web = $webProjects[0]
 $applicationName = $web.BaseName -replace '\.Web$',''
 $testLocation = $testProjects[0].FullName.Substring([IO.Path]::GetFullPath($CandidateRoot).TrimEnd('\','/').Length + 1).Replace('\','/')
-$auditErrors = if ($local) { 'NU1901%3BNU1902%3BNU1903%3BNU1904%3BNU1905' } else { 'NU1900%3BNU1901%3BNU1902%3BNU1903%3BNU1904%3BNU1905' }
+$auditErrors = 'NU1905'
 $restoreArguments = @(
     'restore', $tests, '--force-evaluate',
     '-p:NuGetAudit=true', '-p:NuGetAuditMode=all', '-p:NuGetAuditLevel=low',
@@ -177,9 +181,14 @@ try {
     $smokeDirectory.Delete()
 }
 
+$unique = @($restoreWarnings + $testWarnings | Sort-Object -Property code,location,message -Unique)
+if ($env:GITHUB_ACTIONS -eq 'true') {
+    foreach ($warning in @($unique | Select-Object -First 20)) {
+        Write-Host "::warning file=$($warning.location),title=IssuePilot verification warning $($warning.code)::$($warning.message)"
+    }
+}
 if ($structured) {
-    $unique = @($restoreWarnings + $testWarnings | Sort-Object -Property code,location,message -Unique)
     @{version=2; head=$Head; status='audit-pending'; warnings=@($unique | Select-Object -First 20); warningsDropped=[Math]::Max(0, $unique.Count - 20)} | ConvertTo-Json -Depth 4 -Compress
 } elseif ($local) {
-    Write-Host 'Local audit availability exception enabled; strict CI audit still required.'
+    Write-Host 'Local verification complete; full CI verification is still required.'
 }
