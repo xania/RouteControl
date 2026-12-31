@@ -87,3 +87,8 @@ The script builds in Release, runs integration tests against a simulated Google
 backchannel and temporary SQLite files, and checks the compiled application over
 loopback HTTP. CI runs the same script. Verification requires no OAuth
 credentials, external database, or live profile data.
+
+NuGet audit remains enabled for all packages and severities. NU1900-NU1904 are
+nonblocking diagnostics locally and in CI; IssuePilot records them as low-priority
+follow-ups. Invalid audit sources (NU1905) and actual restore, build, test, or
+smoke failures still fail verification. Full CI is still mandatory.
