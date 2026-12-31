@@ -3,6 +3,7 @@ $root = Split-Path $PSScriptRoot
 $verifier = Join-Path $root 'verify.ps1'
 $previousCI = $env:CI
 $previousActions = $env:GITHUB_ACTIONS
+$previousExitCode = $global:LASTEXITCODE
 $fixture = @{restoreCode=0; calls=[Collections.Generic.List[object]]::new()}
 
 # Deliberately fail the second native command so no actual build or smoke
@@ -46,5 +47,6 @@ try {
 } finally {
     $env:CI = $previousCI
     $env:GITHUB_ACTIONS = $previousActions
+    $global:LASTEXITCODE = $previousExitCode
 }
 Write-Host 'Verification warning policy regressions passed (local and CI).'
