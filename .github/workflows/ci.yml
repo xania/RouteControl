@@ -8,8 +8,13 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      package-id: ${{ steps.package.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
@@ -19,3 +24,90 @@ jobs:
       - name: Release build, integration tests and HTTP smoke tests
         shell: pwsh
         run: ./verify.ps1
+      - name: Package verified main revision
+        if: github.repository == 'xania/ServiceHub' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: ./scripts/Publish-ServiceHub.ps1 -Revision $env:GITHUB_SHA -PackagePath "$env:RUNNER_TEMP/servicehub.zip"
+      - name: Retain deployment package
+        if: github.repository == 'xania/ServiceHub' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: package
+        uses: actions/upload-artifact@v4
+        with:
+          name: servicehub-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/servicehub.zip
+          if-no-files-found: error
+
+  deploy-test:
+    name: Deploy ServiceHub test site
+    needs: build
+    if: >-
+      needs.build.result == 'success' &&
+      needs.build.outputs.package-id != '' &&
+      github.repository == 'xania/ServiceHub' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      vars.SERVICEHUB_TEST_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: servicehub-test
+    concurrency:
+      group: servicehub-test-deployment
+      queue: max
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SERVICEHUB_HOST: ${{ vars.AZURE_WEBAPP_HOSTNAME }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ needs.build.outputs.package-id }}
+          path: ${{ runner.temp }}/release
+      - name: Sign in to Azure with OIDC
+        uses: azure/login@v2
+        env:
+          AZURE_CORE_OUTPUT: none
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Confirm the verified revision is still main
+        id: current
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $main = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha'
+          if ($LASTEXITCODE -ne 0 -or $main -cnotmatch '^[0-9a-f]{40}$') {
+              throw 'Could not resolve the current main revision.'
+          }
+          $current = $main -ceq $env:GITHUB_SHA
+          "current=$($current.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          if (!$current) {
+              Write-Host 'Skipping superseded main revision.'
+          }
+      - name: Deploy ZIP to Azure App Service
+        if: steps.current.outputs.current == 'true'
+        shell: pwsh
+        run: ./scripts/Deploy-ServiceHub.ps1 -AppHostname $env:SERVICEHUB_HOST -PackagePath "$env:RUNNER_TEMP/release/servicehub.zip" -Revision $env:GITHUB_SHA
+      - name: Verify HTTPS health and deployed revision
+        if: steps.current.outputs.current == 'true'
+        shell: pwsh
+        run: |
+          for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              try {
+                  $health = Invoke-RestMethod "https://$env:SERVICEHUB_HOST/health" `
+                      -MaximumRedirection 0 -TimeoutSec 10
+                  if ($health.status -ceq 'ok' -and $health.revision -ceq $env:GITHUB_SHA) {
+                      Write-Host "Healthy deployment of $env:GITHUB_SHA"
+                      exit 0
+                  }
+              } catch {
+                  # Retry during restart without logging HTTP response bodies.
+              }
+              Start-Sleep -Seconds 5
+          }
+          throw 'Deployment health check did not return the expected revision over HTTPS.'

@@ -92,3 +92,75 @@ NuGet audit remains enabled for all packages and severities. NU1900-NU1904 are
 nonblocking diagnostics locally and in CI; IssuePilot records them as low-priority
 follow-ups. Invalid audit sources (NU1905) and actual restore, build, test, or
 smoke failures still fail verification. Full CI is still mandatory.
+
+## ServiceHub test deployment
+
+The CI workflow packages the existing Release build after both verification
+steps pass on a push to `main` in `xania/ServiceHub`. The separate **Deploy
+ServiceHub test site** job takes the immutable artifact from that build.
+Deployments run one at a time and skip a queued revision if it is no longer
+the tip of `main`. The job requires HTTPS `/health` to return both
+`status: ok` and the packaged commit SHA after the restart.
+
+### One-time setup, subject to owner approval
+
+1. Obtain explicit approval from the issue owner for the Azure role assignment,
+   activation, and first test release. Keep the repository variable
+   `SERVICEHUB_TEST_DEPLOY_ENABLED` unset until setup is complete.
+2. In the existing test app, confirm the F1 plan, the .NET 10 runtime and
+   working startup command, HTTPS Only, and disabled SCM and FTP basic
+   authentication. Keep the existing Google OAuth settings and redirect URI.
+   Verify the configured `Storage__Path`, `Storage__WorkspaceRoot`, and
+   `Marketplace__Directory` point to the existing writable persistent data
+   outside `site/wwwroot`, with working SQLite file locking. Use the app's
+   persistent home storage and verify it is mounted across restarts. If any
+   live store is still inside the deployed tree, pause activation until the
+   owner approves a separate backed-up storage migration.
+3. Configure the existing app once for local Run From Package
+   (`WEBSITE_RUN_FROM_PACKAGE=1`) and prebuilt ZIPs
+   (`SCM_DO_BUILD_DURING_DEPLOYMENT=false`). Confirm the app's first release
+   is ready before switching package mode. Releases upload application files
+   and restart the site. Setup and infrastructure changes are separate.
+   [Azure Run From Package setup](https://learn.microsoft.com/en-us/azure/app-service/deploy-run-package)
+4. Create the GitHub environment `servicehub-test` with deployment branches
+   restricted to the branch `main`. Set its `AZURE_WEBAPP_HOSTNAME` variable
+   to the existing app's default `azurewebsites.net` hostname, without a scheme
+   or path. An Entra administrator sets up a dedicated application and service
+   principal with issuer `https://token.actions.githubusercontent.com`,
+   audience `api://AzureADTokenExchange`, and subject
+   `repo:xania/ServiceHub:environment:servicehub-test`. The environment's
+   branch rule supplies the branch restriction for this subject. Keep client
+   and tenant IDs in the environment secrets `AZURE_CLIENT_ID` and
+   `AZURE_TENANT_ID`. Use federation without a client secret or publish profile.
+   [Azure OIDC setup](https://learn.microsoft.com/en-us/azure/app-service/deploy-github-actions)
+5. An Azure administrator assigns a custom role containing
+   `Microsoft.Web/sites/publish/Action` to the dedicated principal at the
+   existing web app's resource scope only. Use that scope for the assignment
+   even if the custom role definition must be available at a parent scope.
+   [Kudu role requirements](https://learn.microsoft.com/en-us/azure/app-service/resources-kudu#rbac-permissions-required-to-access-kudu)
+6. Once approved and configured, set the repository variable
+   `SERVICEHUB_TEST_DEPLOY_ENABLED=true`. Use the next verified main push for
+   the authorized release. Compare OAuth, HTTPS and storage settings before
+   and after, confirm the expected SHA from `/health`, and use approved test
+   access to confirm existing profiles, workspaces and marketplace records
+   survive an app restart. Keep settings values and records out of CI logs.
+   Demo snapshot and reset operations remain separately initiated.
+
+### Failure recovery and rollback
+
+CI identifies packaging, Azure sign-in, ZIP deployment and post-deployment
+health failures by step. If a ZIP request timed out or was interrupted, check
+the existing app's deployment history and current `/health` first, since the
+server may still be finishing the upload. Retry a transient failure by rerunning
+the full CI run if its revision is still main. A superseded run skips release.
+
+For rollback, remove the enable variable and wait for active or queued releases
+to finish or cancel them, then confirm any server-side deployment has finished.
+Revert the faulty changes on main and let normal verification produce a
+forward release. If an immediate rollback is approved, an authorized operator
+can instead deploy a retained known-good verified ZIP to the same app using
+`scripts/Deploy-ServiceHub.ps1` with its original revision and confirm that
+revision at `/health`. Retain known-good CI artifacts for the site's recovery
+window. Check database compatibility before reverting application code.
+Application rollback leaves the persistent stores in place. Re-enable
+automation only after the current main revision is ready for release.
