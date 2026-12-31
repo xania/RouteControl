@@ -1,7 +1,8 @@
 # RouteControl
 
-RouteControl is a .NET 10 application for freight route planning. The first
-increment supports Google sign-in and a private profile dashboard.
+RouteControl is a .NET 10 application for freight route planning. The
+application supports Google sign-in, a private profile dashboard, and isolated
+workspaces.
 
 ## Local development
 
@@ -25,11 +26,13 @@ client secret through a private environment or secret manager.
 | --- | --- |
 | `Authentication__Google__ClientId` | Google OAuth web client ID |
 | `Authentication__Google__ClientSecret` | Google OAuth web client secret |
-| `Storage__Path` | Optional SQLite file path. Defaults to `data/routecontrol.db` under the application content root. |
+| `Storage__Path` | Optional central SQLite file path. Defaults to `data/routecontrol.db` under the application content root. |
+| `Storage__WorkspaceRoot` | Optional workspace storage root. Defaults to `data/workspaces` under the application content root. |
 | `Marketplace__Directory` | Optional directory for the global `marketplace.db` file. Defaults to `data/marketplace` under the application content root. |
 
-The app creates the database and initializes its schema on first start. Point
-subsequent runs at the same file to preserve profiles. Use a local writable disk.
+The app creates or upgrades the central database at startup. Reuse all
+configured storage locations across runs to preserve profiles, membership,
+workspace selections, and workspace data. Use a local writable disk.
 Verify filesystem locking and durability before using SQLite on network-backed
 storage, including in Azure App Service. Keep databases, private configuration,
 and secrets out of Git.
@@ -48,7 +51,33 @@ name and email. Email is profile data and is never used to link accounts.
 `/dashboard` and `/profile` require an authenticated session. Both resolve the
 profile from that session. Sign-in grants no module permissions. Endpoints
 without explicit authorization metadata are denied by default. Future module
-endpoints need a separate authorization policy.
+endpoints must check their workspace membership before opening storage and
+enforce any additional permissions their operations require.
+
+## Workspaces and storage operations
+
+The dashboard shows the workspaces the signed-in user belongs to. Creating a
+workspace gives its creator administrator membership. Accounts start with an
+empty list. Switching updates the user's saved selection. Workspace URLs check
+membership directly, including when the requested workspace differs from the
+saved selection. The central database stores identity, registry, membership, and
+selection data.
+
+Each workspace directory is named with an application-generated opaque ID and
+contains its own SQLite database. Keep the root outside public file serving and
+restrict filesystem write access to the application account and trusted
+operators. The application rejects linked path components and SQLite sidecars.
+It provisions the database before publishing the registry entry and creator
+membership in one central transaction. A failed provisioning attempt can leave
+an unregistered directory. Retrying uses a fresh ID and never adopts those files.
+
+The workspace directory is the unit of storage export, backup, restore, and
+deletion. For offline maintenance, stop the application before copying, replacing,
+or removing workspace files so that SQLite sidecars remain consistent with the
+database. Restore a backup to its original workspace ID. Back up central identity
+and membership metadata separately. Removing a workspace directory takes that
+workspace's data offline and leaves its registry and membership intact. These
+operations are operator-managed and have no HTTP endpoints.
 
 ## Verification
 
@@ -58,3 +87,8 @@ The script builds in Release, runs integration tests against a simulated Google
 backchannel and temporary SQLite files, and checks the compiled application over
 loopback HTTP. CI runs the same script. Verification requires no OAuth
 credentials, external database, or live profile data.
+
+NuGet audit remains enabled for all packages and severities. NU1900-NU1904 are
+nonblocking diagnostics locally and in CI; IssuePilot records them as low-priority
+follow-ups. Invalid audit sources (NU1905) and actual restore, build, test, or
+smoke failures still fail verification. Full CI is still mandatory.
