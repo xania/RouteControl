@@ -42,11 +42,12 @@ public sealed partial class SignInTests
     [Fact]
     public async Task MembershipSelectionAndStorageAreIsolatedAcrossRestarts()
     {
+        var externalStorage = directory.CreateSubdirectory("external-storage");
         string first;
         string second;
         UserProfile aliceProfile;
         UserProfile bobProfile;
-        await using (var app = await Start())
+        await using (var app = await Start(externalStorage.FullName))
         {
             using var client = app.GetTestClient();
             var alice = await SignIn(client, "alice");
@@ -67,6 +68,7 @@ public sealed partial class SignInTests
             Assert.NotEqual(first, second);
             Assert.True(File.Exists(DatabaseFile(first)));
             Assert.True(File.Exists(DatabaseFile(second)));
+            Assert.Empty(externalStorage.EnumerateFileSystemInfos());
             Assert.Empty(await Workspaces(client, bob));
 
             foreach (var id in new[] { first, second, Guid.NewGuid().ToString("N"), first + "x", "%2e%2e%2fescape" })
@@ -96,7 +98,7 @@ public sealed partial class SignInTests
         var backup = Path.Combine(directory.FullName, "backup.db");
         File.Copy(DatabaseFile(first), backup);
         File.Delete(DatabaseFile(first));
-        await using var restarted = await Start();
+        await using var restarted = await Start(externalStorage.FullName);
         using var restartedClient = restarted.GetTestClient();
         var newAlice = await SignIn(restartedClient, "alice");
         var newBob = await SignIn(restartedClient, "bob");
@@ -113,6 +115,7 @@ public sealed partial class SignInTests
         var form = await FormCredentials(restartedClient, newAlice);
         await Expect(Post(restartedClient, $"/workspaces/{first}/select", newAlice, form), HttpStatusCode.Redirect);
         Assert.Equal(first, Assert.Single(await Workspaces(restartedClient, newAlice), item => item.IsSelected).Id);
+        Assert.Empty(externalStorage.EnumerateFileSystemInfos());
     }
 
     [Fact]
