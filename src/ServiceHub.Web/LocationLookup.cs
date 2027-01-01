@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using ServiceHub.Domain;
 
-namespace RouteControl;
+namespace ServiceHub;
 
 // The provider returns every candidate for a place or address. The caller decides how to handle ambiguity.
 internal interface ILocationLookup
