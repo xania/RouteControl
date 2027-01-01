@@ -80,7 +80,7 @@ public sealed partial class SignInTests : IDisposable
     }
 
     private async Task<WebApplication> Start(string? externalStorageDirectory = null, bool invitations = false,
-        DemoRoot? demo = null)
+        DemoRoot? demo = null, TimeProvider? clock = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -109,6 +109,10 @@ public sealed partial class SignInTests : IDisposable
             builder.Services.AddTransient<IInvitationEmailTransport, PreviewInvitationEmailTransport>();
         }
         builder.WebHost.UseTestServer();
+        if (clock is not null)
+        {
+            builder.Services.AddSingleton(clock);
+        }
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
         builder.Services.PostConfigure<GoogleOptions>(GoogleDefaults.AuthenticationScheme, options =>
         {

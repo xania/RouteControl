@@ -68,7 +68,7 @@ public sealed partial class SignInTests
             var offerStore = app.Services.GetRequiredService<IFreightOfferRepository>();
             var offer = Assert.Single(offerStore.List(), offer => offer.Details.Origin == "Alder depot");
             Assert.Equal(target.AdministratorId, offer.Owner.Value);
-            offerStore.Add(FreightOffer.Create(new(Guid.NewGuid()), oldProfile.Id, offer.Details));
+            offerStore.Add(FreightOffer.Create(new(Guid.NewGuid()), oldProfile.Id, offer.Details, offer.PublishedAt));
 
             var acceptingSession = session + "; " + pending;
             using var confirm = await Get(client, "/invitations/accept", acceptingSession);
@@ -98,6 +98,8 @@ public sealed partial class SignInTests
         using var replacementClient = replacement.GetTestClient();
         var replacementOffers = replacement.Services.GetRequiredService<IFreightOfferRepository>().List();
         Assert.Equal(5, replacementOffers.Count);
+        Assert.Equal(DateTimeOffset.Parse("2030-01-01T08:01:00Z", System.Globalization.CultureInfo.InvariantCulture),
+            Assert.Single(replacementOffers, offer => offer.Details.Origin == "Alder annex").PublishedAt);
         Assert.Contains(replacementOffers, offer => offer.Details.Origin == "Alder annex");
         await Expect(StageInvitation(replacementClient, oldToken), HttpStatusCode.NotFound);
         using var freshStage = await StageInvitation(replacementClient, fresh);
@@ -116,6 +118,10 @@ public sealed partial class SignInTests
         var previous = File.ReadAllBytes(active.Published.Central);
         var empty = MarkDemoRoot("next");
         Assert.Throws<System.Text.Json.JsonException>(() => BuildDemo(empty, "{"));
+        Assert.Throws<System.Text.Json.JsonException>(() => BuildDemo(empty,
+            DemoFixture.Replace("\"publishedAt\": \"2030-01-01T08:01:00Z\",", "", StringComparison.Ordinal)));
+        Assert.Throws<System.Text.Json.JsonException>(() => BuildDemo(empty,
+            DemoFixture.Replace("2030-01-01T08:01:00Z", "2030-01-01T08:01:00", StringComparison.Ordinal)));
         Assert.Throws<System.Text.Json.JsonException>(() => BuildDemo(empty,
             DemoFixture.Replace("2030-01-02T09:00:00Z", "2030-01-02T09:00:00", StringComparison.Ordinal)));
         Assert.Throws<InvalidDataException>(() => BuildDemo(empty,

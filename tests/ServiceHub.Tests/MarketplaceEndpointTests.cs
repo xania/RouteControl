@@ -9,6 +9,77 @@ namespace ServiceHub.Tests;
 public sealed partial class SignInTests
 {
     [Fact]
+    public async Task PublicationTimesSurviveRestartAndSortWithOrWithoutRadius()
+    {
+        var earlier = new DateTimeOffset(2027, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        var later = earlier.AddTicks(1);
+        await using (var app = await Start(clock: new FixedPublicationClock(earlier)))
+        {
+            using var client = app.GetTestClient();
+            var alice = await SignIn(client, "alice");
+            var form = await FormCredentials(client, alice);
+            await Expect(MarketplacePost(client, alice, form, "publishedAt", "1900-01-01T00:00:00Z"),
+                HttpStatusCode.Redirect);
+            await Expect(MarketplacePost(client, alice, form, "origin", "Second origin"), HttpStatusCode.Redirect);
+        }
+
+        await using (var app = await Start(clock: new FixedPublicationClock(later)))
+        {
+            using var client = app.GetTestClient();
+            var bob = await SignIn(client, "bob");
+            await Expect(MarketplacePost(client, bob, await FormCredentials(client, bob), "origin", "Fresh origin"),
+                HttpStatusCode.Redirect);
+        }
+
+        await using var restarted = await Start();
+        using var browser = restarted.GetTestClient();
+        var session = await SignIn(browser, "bob");
+        Assert.Empty(await Workspaces(browser, session));
+        var repository = restarted.Services.GetRequiredService<IFreightOfferRepository>();
+        var offers = repository.List();
+        var fresh = Assert.Single(offers, offer => offer.Details.Origin == "Fresh origin");
+        Assert.Equal(later, fresh.PublishedAt);
+        Assert.Equal((await GetProfile(browser, session)).Id, fresh.Owner);
+        var tied = offers.Where(offer => offer.Id != fresh.Id).OrderBy(offer => offer.Id.Value).ToArray();
+        Assert.Equal(2, tied.Length);
+        Assert.All(tied, offer =>
+        {
+            Assert.Equal(earlier, offer.PublishedAt);
+            Assert.Equal(TimeSpan.Zero, offer.PublishedAt.Offset);
+            Assert.NotEqual(fresh.Owner, offer.Owner);
+        });
+        var duplicate = FreightOffer.Create(tied[0].Id, tied[0].Owner, tied[0].Details, later);
+        Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() => repository.Add(duplicate));
+        Assert.Equal(earlier, Assert.Single(repository.List(), offer => offer.Id == duplicate.Id).PublishedAt);
+
+        foreach (var prefix in new[] { "/marketplace?", "/marketplace?centre=51.9%2C4.5&radius=1&" })
+        {
+            foreach (var sort in new[] { "", "newest", "oldest" })
+            {
+                var url = sort.Length == 0 ? prefix.TrimEnd('?', '&') : prefix + "sort=" + sort;
+                using var response = await Get(browser, url, session);
+                response.EnsureSuccessStatusCode();
+                var html = await response.Content.ReadAsStringAsync();
+                var ordered = sort == "oldest" ? tied.Append(fresh) : tied.Prepend(fresh);
+                Assert.Equal(ordered.Select(offer =>
+                    System.Text.Encodings.Web.HtmlEncoder.Default.Encode(offer.Details.Origin) + " to Antwerp"),
+                    OfferHeadings(html));
+                Assert.Contains("datetime=\"2027-01-01T09:00:00.0000001Z\"", html);
+                Assert.DoesNotContain(tied[0].Owner.Value.ToString("D"), html);
+                Assert.DoesNotContain("1900-01-01", html);
+            }
+        }
+    }
+
+    private static IEnumerable<string> OfferHeadings(string html) =>
+        System.Text.RegularExpressions.Regex.Matches(html, "<h3>(.*?)</h3>").Select(match => match.Groups[1].Value);
+
+    private sealed class FixedPublicationClock(DateTimeOffset instant) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => instant;
+    }
+
+    [Fact]
     public async Task MarketplaceSharesOnlyOfferDetailsAcrossAccountsAndRestarts()
     {
         string aliceId;

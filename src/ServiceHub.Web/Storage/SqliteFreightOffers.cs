@@ -6,7 +6,7 @@ namespace ServiceHub.Storage;
 
 public sealed class SqliteFreightOffers : IFreightOfferRepository
 {
-    internal const long SchemaVersion = 51001;
+    internal const long SchemaVersion = 51002;
     private readonly string path;
     private readonly string connectionString;
 
@@ -43,14 +43,18 @@ public sealed class SqliteFreightOffers : IFreightOfferRepository
                     CREATE TABLE freight_offers (
                         id TEXT PRIMARY KEY NOT NULL,
                         owner_id TEXT NOT NULL,
-                        details TEXT NOT NULL
+                        details TEXT NOT NULL,
+                        published_utc_ticks INTEGER NOT NULL CHECK (
+                            typeof(published_utc_ticks) = 'integer' AND
+                            published_utc_ticks BETWEEN 0 AND 3155378975999999999
+                        )
                     );
                     PRAGMA user_version = {SchemaVersion};
                     """;
                 command.ExecuteNonQuery();
                 break;
             case SchemaVersion:
-                command.CommandText = "SELECT id, owner_id, details FROM freight_offers LIMIT 0";
+                command.CommandText = "SELECT id, owner_id, details, published_utc_ticks FROM freight_offers LIMIT 0";
                 using (command.ExecuteReader()) { }
                 break;
             default:
@@ -66,12 +70,13 @@ public sealed class SqliteFreightOffers : IFreightOfferRepository
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO freight_offers (id, owner_id, details)
-            VALUES ($id, $owner, $details)
+            INSERT INTO freight_offers (id, owner_id, details, published_utc_ticks)
+            VALUES ($id, $owner, $details, $published)
             """;
         command.Parameters.AddWithValue("$id", offer.Id.Value.ToString("D"));
         command.Parameters.AddWithValue("$owner", offer.Owner.Value.ToString("D"));
         command.Parameters.AddWithValue("$details", details);
+        command.Parameters.AddWithValue("$published", offer.PublishedAt.UtcTicks);
         command.ExecuteNonQuery();
     }
 
@@ -79,7 +84,7 @@ public sealed class SqliteFreightOffers : IFreightOfferRepository
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT id, owner_id, details FROM freight_offers ORDER BY id";
+        command.CommandText = "SELECT id, owner_id, details, published_utc_ticks FROM freight_offers ORDER BY id";
         using var reader = command.ExecuteReader();
         var offers = new List<FreightOffer>();
         // Older details can omit the nullable pickup property. A coordinate object needs both numbers.
@@ -89,7 +94,7 @@ public sealed class SqliteFreightOffers : IFreightOfferRepository
             var details = JsonSerializer.Deserialize<FreightOfferDraft>(reader.GetString(2), serialization)
                 ?? throw new InvalidDataException("The freight offer has no details.");
             offers.Add(FreightOffer.Create(new FreightOfferId(Guid.Parse(reader.GetString(0))),
-                new UserId(Guid.Parse(reader.GetString(1))), details));
+                new UserId(Guid.Parse(reader.GetString(1))), details, new DateTimeOffset(reader.GetInt64(3), TimeSpan.Zero)));
         }
 
         return offers.AsReadOnly();
