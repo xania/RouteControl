@@ -1,5 +1,11 @@
 {
   "version": 1,
+  "formsTemplate": {
+    "title": "Sample depot record",
+    "description": "Practice saving a private fictional record.",
+    "terms": "training depot sample",
+    "version": 1
+  },
   "profiles": [
     { "id": "10000000-0000-4000-8000-000000000001", "name": "Fictional dispatcher Alder" },
     { "id": "10000000-0000-4000-8000-000000000002", "name": "Fictional dispatcher Fern" }

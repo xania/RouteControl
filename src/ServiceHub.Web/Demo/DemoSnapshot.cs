@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ServiceHub.Domain;
+using ServiceHub.Forms;
 
 namespace ServiceHub.Demo;
 
@@ -11,7 +12,7 @@ internal sealed record FixtureMembership(Guid ProfileId, Guid WorkspaceId, strin
 internal sealed record FixtureOffer(Guid Id, Guid OwnerId, FreightOfferDraft Details);
 internal sealed record FixtureSnapshot(int Version, ImmutableArray<FixtureProfile> Profiles,
     ImmutableArray<FixtureWorkspace> Workspaces, ImmutableArray<FixtureMembership> Memberships,
-    ImmutableArray<FixtureOffer> Offers);
+    ImmutableArray<FixtureOffer> Offers, SampleCatalogFixture? FormsTemplate = null);
 internal sealed record SeedWorkspace(string Key, Guid WorkspaceId, Guid AdministratorId);
 
 internal sealed record DemoSnapshot(FixtureSnapshot Fixtures, ImmutableArray<SeedWorkspace> Seeds,

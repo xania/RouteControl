@@ -2,6 +2,11 @@
 
 [v1.json](v1.json) contains only fictional demo data. The top-level object contains `version: 1` and four arrays. Unknown and duplicate JSON properties are invalid.
 
+The optional `formsTemplate` object supplies a published sample catalog entry with
+`title`, `description`, `terms`, and a supported sample `version`. The Forms module
+generates the template ID during the build. Each generation has its own Forms
+database and starts without saved instances.
+
 | Array | Fields |
 | --- | --- |
 | `profiles` | `id`, `name`. The builder derives an identity from the ID under a reserved synthetic issuer. |
