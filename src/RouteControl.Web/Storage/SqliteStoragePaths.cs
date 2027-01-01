@@ -2,6 +2,13 @@ namespace RouteControl.Storage;
 
 internal static class SqliteStoragePaths
 {
+    internal static bool IsWithin(string directory, string path)
+    {
+        var relative = Path.GetRelativePath(directory, path);
+        return !Path.IsPathRooted(relative) && relative != ".." &&
+            !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
+
     public static void RequireSeparate(string profilePath, string marketplacePath)
     {
         RejectDevicePath(profilePath);
@@ -59,15 +66,26 @@ internal static class SqliteStoragePaths
 
     public static void RejectLinks(string path)
     {
-        RejectDevicePath(path);
-        foreach (var directory in RequiredDirectories(path))
+        RejectLinkedFile(path);
+        foreach (var sidecar in DatabaseFiles(path).Skip(1))
         {
-            RejectLink(directory);
+            RejectLink(sidecar, checkHardLinks: true);
         }
+    }
 
-        foreach (var file in DatabaseFiles(path))
+    public static void RejectLinkedFile(string path)
+    {
+        RejectDevicePath(path);
+        RejectLinkedDirectory(new FileInfo(path).DirectoryName!);
+        RejectLink(path, checkHardLinks: true);
+    }
+
+    public static void RejectLinkedDirectory(string path)
+    {
+        RejectDevicePath(path);
+        for (var directory = new DirectoryInfo(path); directory is not null; directory = directory.Parent)
         {
-            RejectLink(file, checkHardLinks: true);
+            RejectLink(directory.FullName);
         }
     }
 

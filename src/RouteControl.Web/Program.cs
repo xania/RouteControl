@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using RouteControl.Demo;
+using RouteControl.Storage;
 using RouteControl.Web;
 using System.Text.Json;
 
@@ -11,11 +12,19 @@ if (args.FirstOrDefault() is "--demo-build" or "--demo-invite" or "--demo-serve"
         {
             throw new ArgumentException("Demo commands require an explicit mode and marked root.");
         }
-        var root = DemoRoot.Open(args[1], args[2]);
+        DemoRoot.RequireMode(args[1]);
+        var demoBuilder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            Args = args[0] == "--demo-serve" ? args[3..] : [],
+            EnvironmentName = args[1]
+        });
+        var root = DemoRoot.Open(args[1], args[2], RouteControlApplication.PublicRoot(demoBuilder.Environment));
         switch (args[0])
         {
             case "--demo-build" when args.Length == 4:
-                using (var snapshot = File.OpenRead(args[3]))
+                var snapshotPath = Path.GetFullPath(args[3]);
+                SqliteStoragePaths.RejectLinkedFile(snapshotPath);
+                using (var snapshot = File.OpenRead(snapshotPath))
                 {
                     DemoRelease.Build(root, snapshot);
                 }
@@ -30,11 +39,6 @@ if (args.FirstOrDefault() is "--demo-build" or "--demo-invite" or "--demo-serve"
                 Console.WriteLine(DemoInvitations.Create(root, args[3], origin).AbsoluteUri);
                 return 0;
             case "--demo-serve":
-                var demoBuilder = WebApplication.CreateBuilder(new WebApplicationOptions
-                {
-                    Args = args[3..],
-                    EnvironmentName = args[1]
-                });
                 RouteControlApplication.Build(demoBuilder, root).Run();
                 return 0;
             default:

@@ -35,10 +35,11 @@ internal sealed record DemoGeneration(string DirectoryPath)
 
         var market = SqliteFreightOffers.DatabasePath(Marketplace);
         SqliteStoragePaths.RequireSeparate(Central, market);
-        RequireSchema(Central, SqliteUsers.SchemaVersion);
         RequireSchema(market, SqliteFreightOffers.SchemaVersion);
         var binding = DemoStoreBinding.FromManifest(manifest, bytes);
         binding.Require(Central, "central");
+        SqliteUsers.RequireFixtureRegistry(Central, seeds.Select(seed =>
+            new SeedMembership(new(seed.AdministratorId), new(seed.WorkspaceId), "administrator")));
         binding.Require(market, "marketplace");
         var storage = new SqliteWorkspaceStorage(Workspaces, Central, market);
         foreach (var seed in seeds)
@@ -86,13 +87,17 @@ internal sealed class DemoRoot
     public string Mode { get; }
     public DemoGeneration Published => new(Path.Combine(path, "generation"));
 
-    public static DemoRoot Open(string mode, string path)
+    public static void RequireMode(string mode)
     {
         if (mode is not ("Development" or "Test" or "Demo"))
         {
             throw new InvalidOperationException("Demo commands require Development, Test or Demo mode.");
         }
+    }
 
+    public static DemoRoot Open(string mode, string path, string publicRoot)
+    {
+        RequireMode(mode);
         if (!Path.IsPathFullyQualified(path) ||
             !string.Equals(Path.GetFullPath(path), path, StringComparison.Ordinal) ||
             Path.GetFileName(path) != DirectoryName ||
@@ -101,6 +106,8 @@ internal sealed class DemoRoot
             throw new IOException("Specify the absolute canonical path to a dedicated demo data directory.");
         }
 
+        var root = new DemoRoot(mode, path);
+        root.RequireSeparateFromPublicRoot(publicRoot);
         var marker = Path.Combine(path, MarkerName);
         SqliteStoragePaths.RejectLinks(marker);
         for (var ancestor = new DirectoryInfo(path).Parent; ancestor is not null; ancestor = ancestor.Parent)
@@ -114,7 +121,16 @@ internal sealed class DemoRoot
         {
             throw new IOException("A dedicated disposable demo root marker is required.");
         }
-        return new(mode, path);
+        return root;
+    }
+
+    public void RequireSeparateFromPublicRoot(string publicRoot)
+    {
+        SqliteStoragePaths.RejectLinkedDirectory(publicRoot);
+        if (SqliteStoragePaths.IsWithin(publicRoot, path) || SqliteStoragePaths.IsWithin(path, publicRoot))
+        {
+            throw new IOException("Demo storage must be separate from public files.");
+        }
     }
 
     public void RequireEmpty()

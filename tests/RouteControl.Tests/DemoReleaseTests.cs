@@ -16,6 +16,7 @@ namespace RouteControl.Tests;
 public sealed partial class SignInTests
 {
     private static string DemoFixture => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "demo-v1.json"));
+    private string DemoPublicRoot => Path.Combine(directory.FullName, "wwwroot");
 
     [Fact]
     public async Task DemoCutoverUsesOnlyTheNewGenerationAndExistingInvitationFlow()
@@ -131,21 +132,89 @@ public sealed partial class SignInTests
         var unmarked = Directory.CreateDirectory(Path.Combine(directory.FullName, DemoRoot.DirectoryName)).FullName;
         var sentinel = Path.Combine(unmarked, "unrelated.db");
         File.WriteAllText(sentinel, "keep");
-        Assert.ThrowsAny<IOException>(() => DemoRoot.Open("Test", unmarked));
-        Assert.Throws<InvalidOperationException>(() => DemoRoot.Open("Production", unmarked));
-        Assert.Throws<InvalidOperationException>(() => DemoRoot.Open("Unknown", unmarked));
-        Assert.Throws<IOException>(() => DemoRoot.Open("Demo", DemoRoot.DirectoryName));
+        Assert.ThrowsAny<IOException>(() => DemoRoot.Open("Test", unmarked, DemoPublicRoot));
+        Assert.Throws<InvalidOperationException>(() => DemoRoot.Open("Production", unmarked, DemoPublicRoot));
+        Assert.Throws<InvalidOperationException>(() => DemoRoot.Open("Unknown", unmarked, DemoPublicRoot));
+        Assert.Throws<IOException>(() => DemoRoot.Open("Demo", DemoRoot.DirectoryName, DemoPublicRoot));
         var nested = Directory.CreateDirectory(Path.Combine(active.Published.Workspaces, DemoRoot.DirectoryName));
         File.WriteAllText(Path.Combine(nested.FullName, DemoRoot.MarkerName), DemoRoot.MarkerContents);
-        Assert.Throws<IOException>(() => DemoRoot.Open("Test", nested.FullName));
+        Assert.Throws<IOException>(() => DemoRoot.Open("Test", nested.FullName, DemoPublicRoot));
         if (OperatingSystem.IsLinux())
         {
             var aliasParent = Path.Combine(directory.FullName, "alias");
             Directory.CreateSymbolicLink(aliasParent, Path.Combine(directory.FullName, "active"));
-            Assert.Throws<IOException>(() => DemoRoot.Open("Test", Path.Combine(aliasParent, DemoRoot.DirectoryName)));
+            Assert.Throws<IOException>(() => DemoRoot.Open("Test", Path.Combine(aliasParent, DemoRoot.DirectoryName), DemoPublicRoot));
             Directory.Delete(aliasParent);
         }
         Assert.Equal("keep", File.ReadAllText(sentinel));
+    }
+
+    [Theory]
+    [InlineData("DROP TABLE workspace_invitations")]
+    [InlineData("DELETE FROM memberships")]
+    [InlineData("UPDATE users SET subject = 'replacement-' || subject")]
+    public async Task DemoRejectsIncompleteCentralRegistryBeforeStartupOrInvitation(string mutation)
+    {
+        var root = MarkDemoRoot("registry");
+        BuildDemo(root, DemoFixture);
+        DemoScalar(root.Published.Central, mutation);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => Start(demo: root));
+        Assert.Throws<InvalidDataException>(() =>
+            DemoInvitations.Create(root, "demo-logistics", new Uri("https://localhost")));
+    }
+
+    [Fact]
+    public async Task DemoBuildCliRejectsPublicRootWithoutWritingFiles()
+    {
+        var root = MarkDemoPath(Path.Combine("wwwroot", "assets"));
+        var fixture = Path.Combine(directory.FullName, "snapshot.json");
+        File.WriteAllText(fixture, DemoFixture);
+
+        await AssertDemoCliRefused(["--demo-build", "Test", root, fixture]);
+        Assert.Equal(Path.Combine(root, DemoRoot.MarkerName), Assert.Single(Directory.GetFileSystemEntries(root)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DemoBuildCliRejectsLinkedSnapshotsWithoutWritingFiles(bool linkAncestor)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var fixtures = Directory.CreateDirectory(Path.Combine(directory.FullName, "fixtures")).FullName;
+        var fixture = Path.Combine(fixtures, "snapshot.json");
+        File.WriteAllText(fixture, DemoFixture);
+        var alias = Path.Combine(directory.FullName, "fixture-alias");
+        if (linkAncestor)
+        {
+            Directory.CreateSymbolicLink(alias, fixtures);
+        }
+        else
+        {
+            File.CreateSymbolicLink(alias, fixture);
+        }
+        var root = MarkDemoPath("linked-snapshot");
+        try
+        {
+            await AssertDemoCliRefused(["--demo-build", "Test", root,
+                linkAncestor ? Path.Combine(alias, "snapshot.json") : alias]);
+            Assert.Equal(Path.Combine(root, DemoRoot.MarkerName), Assert.Single(Directory.GetFileSystemEntries(root)));
+        }
+        finally
+        {
+            if (linkAncestor)
+            {
+                Directory.Delete(alias);
+            }
+            else
+            {
+                File.Delete(alias);
+            }
+        }
     }
 
     [Theory]
@@ -229,6 +298,13 @@ public sealed partial class SignInTests
         var central = root.Published.Central;
         Assert.Equal(0L, DemoScalar(central, "SELECT count(*) FROM workspace_invitations"));
 
+        await AssertDemoCliRefused(["--demo-invite", "Test", Path.GetDirectoryName(root.Published.DirectoryPath)!,
+            "demo-logistics", "https://localhost"], environmentFlag);
+        Assert.Equal(0L, DemoScalar(central, "SELECT count(*) FROM workspace_invitations"));
+    }
+
+    private async Task AssertDemoCliRefused(string[] arguments, string? environmentFlag = null)
+    {
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
         {
             UseShellExecute = false,
@@ -238,11 +314,10 @@ public sealed partial class SignInTests
             WorkingDirectory = directory.FullName
         };
         start.ArgumentList.Add(typeof(RouteControlApplication).Assembly.Location);
-        start.ArgumentList.Add("--demo-invite");
-        start.ArgumentList.Add("Test");
-        start.ArgumentList.Add(Path.GetDirectoryName(root.Published.DirectoryPath)!);
-        start.ArgumentList.Add("demo-logistics");
-        start.ArgumentList.Add("https://localhost");
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
         start.Environment.Remove("CI");
         start.Environment.Remove("GITHUB_ACTIONS");
         if (environmentFlag is not null)
@@ -260,7 +335,6 @@ public sealed partial class SignInTests
             Assert.Equal(1, process.ExitCode);
             Assert.Empty(await output);
             Assert.Equal("Demo command failed. Verify mode, root, snapshot and command arguments.", (await errors).Trim());
-            Assert.Equal(0L, DemoScalar(central, "SELECT count(*) FROM workspace_invitations"));
         }
         finally
         {
@@ -272,11 +346,13 @@ public sealed partial class SignInTests
         }
     }
 
-    private DemoRoot MarkDemoRoot(string release)
+    private DemoRoot MarkDemoRoot(string release) => DemoRoot.Open("Test", MarkDemoPath(release), DemoPublicRoot);
+
+    private string MarkDemoPath(string release)
     {
         var path = Directory.CreateDirectory(Path.Combine(directory.FullName, release, DemoRoot.DirectoryName)).FullName;
         File.WriteAllText(Path.Combine(path, DemoRoot.MarkerName), DemoRoot.MarkerContents);
-        return DemoRoot.Open("Test", path);
+        return path;
     }
 
     private static void BuildDemo(DemoRoot root, string fixture)

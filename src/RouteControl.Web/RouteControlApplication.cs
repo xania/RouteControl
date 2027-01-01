@@ -28,14 +28,15 @@ public static class RouteControlApplication
             builder.Environment.ContentRootPath);
         var workspaceRoot = generation?.Workspaces ?? Path.GetFullPath(configuration["Storage:WorkspaceRoot"] ?? "data/workspaces",
             builder.Environment.ContentRootPath);
-        var webRoot = builder.Environment.WebRootPath ?? Path.Combine(builder.Environment.ContentRootPath, "wwwroot");
+        var webRoot = PublicRoot(builder.Environment);
+        demo?.RequireSeparateFromPublicRoot(webRoot);
         var marketplaceDirectory = generation?.Marketplace ?? Path.GetFullPath(configuration["Marketplace:Directory"] ?? "data/marketplace",
             builder.Environment.ContentRootPath);
         var marketplacePath = SqliteFreightOffers.DatabasePath(marketplaceDirectory);
         SqliteStoragePaths.RequireSeparate(path, marketplacePath);
-        if (IsWithin(webRoot, workspaceRoot) || IsWithin(workspaceRoot, webRoot) ||
-            IsWithin(workspaceRoot, marketplaceDirectory) || IsWithin(marketplaceDirectory, workspaceRoot) ||
-            new[] { path, path + "-journal", path + "-wal", path + "-shm" }.Any(file => IsWithin(workspaceRoot, file)))
+        if (SqliteStoragePaths.IsWithin(webRoot, workspaceRoot) || SqliteStoragePaths.IsWithin(workspaceRoot, webRoot) ||
+            SqliteStoragePaths.IsWithin(workspaceRoot, marketplaceDirectory) || SqliteStoragePaths.IsWithin(marketplaceDirectory, workspaceRoot) ||
+            new[] { path, path + "-journal", path + "-wal", path + "-shm" }.Any(file => SqliteStoragePaths.IsWithin(workspaceRoot, file)))
         {
             throw new InvalidOperationException("Workspace storage must be separate from public files, the central database and the marketplace.");
         }
@@ -130,12 +131,8 @@ public static class RouteControlApplication
     private static UserProfile? CurrentProfile(ClaimsPrincipal principal, IUserProfiles users) =>
         CurrentUser(principal) is { } id ? users.Find(id) : null;
 
-    private static bool IsWithin(string directory, string path)
-    {
-        var relative = Path.GetRelativePath(directory, path);
-        return !Path.IsPathRooted(relative) && relative != ".." &&
-            !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
-    }
+    internal static string PublicRoot(IWebHostEnvironment environment) =>
+        environment.WebRootPath ?? Path.Combine(environment.ContentRootPath, "wwwroot");
 
     internal static IResult Page(string heading, string body) =>
         Results.Content($"""
