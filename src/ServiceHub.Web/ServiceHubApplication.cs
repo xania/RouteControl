@@ -16,7 +16,8 @@ public static class ServiceHubApplication
     internal static string DefaultStorageRoot(string contentRoot, Func<string, FileAttributes> getAttributes)
     {
         var root = contentRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (Path.GetFileName(root) != "ServiceHub.Web")
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!string.Equals(Path.GetFileName(root), "ServiceHub.Web", comparison))
             return contentRoot;
 
         // Git leaves ignored data in the previous project directory across the rename.

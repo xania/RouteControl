@@ -524,6 +524,34 @@ public sealed class FreightMarketplaceTests : IDisposable
         Assert.False(Directory.Exists(externalWorkspaceRoot));
     }
 
+    [Fact]
+    public async Task DifferentlyCasedProjectDirectoryRespectsPlatformNameComparison()
+    {
+        var oldRoot = Directory.CreateDirectory(Path.Combine(directory.FullName, "RouteControl.Web")).FullName;
+        var newRoot = Directory.CreateDirectory(Path.Combine(directory.FullName, "servicehub.web")).FullName;
+        var identity = new ExternalIdentity("https://example.test", "synthetic-casing");
+        var profile = new ExternalProfile("Synthetic Casing", "casing@example.test");
+        UserId existing;
+        await using (var original = ServiceHubApplication.Build(CreateBuilder(null, null, oldRoot)))
+        {
+            existing = original.Services.GetRequiredService<IExternalSignIns>().GetOrCreate(identity, profile);
+        }
+
+        await using var reopened = ServiceHubApplication.Build(CreateBuilder(null, null, newRoot));
+        var found = reopened.Services.GetRequiredService<IUserProfiles>().Find(existing);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(new UserProfile(existing, profile.DisplayName, profile.Email), found);
+            Assert.False(Directory.Exists(Path.Combine(newRoot, "data")));
+        }
+        else
+        {
+            Assert.Null(found);
+            Assert.True(File.Exists(Path.Combine(newRoot, "data", "routecontrol.db")));
+        }
+        Assert.True(File.Exists(Path.Combine(oldRoot, "data", "routecontrol.db")));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
