@@ -8,6 +8,11 @@ public sealed class FreightMarketplace(IFreightOfferRepository offers)
     public FreightOffer Publish(UserId publisher, FreightOfferDraft details)
     {
         var offer = FreightOffer.Create(new FreightOfferId(Guid.NewGuid()), publisher, details);
+        if (offer.Details.PickupCoordinates is null)
+        {
+            throw new ArgumentException("Pickup coordinates are required to publish an offer.", nameof(details));
+        }
+
         offers.Add(offer);
         return offer;
     }

@@ -36,11 +36,64 @@
       "ownerId": "10000000-0000-4000-8000-000000000001",
       "details": {
         "origin": "Alder depot",
+        "pickupCoordinates": { "latitude": 0, "longitude": 0 },
         "destination": "Fern depot",
         "pickup": { "startsAt": "2030-01-02T09:00:00Z", "endsAt": "2030-01-02T11:00:00Z" },
         "delivery": { "startsAt": null, "endsAt": "2030-01-02T17:00:00Z" },
         "compensation": { "amount": 320, "currency": "EUR" },
         "requirements": { "description": "Synthetic load of empty training crates", "vehicleRequirements": null }
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000002",
+      "ownerId": "10000000-0000-4000-8000-000000000002",
+      "details": {
+        "origin": "Birch depot",
+        "pickupCoordinates": { "latitude": 0, "longitude": 0.5 },
+        "destination": "Willow depot",
+        "pickup": { "startsAt": "2030-01-02T09:00:00Z", "endsAt": "2030-01-02T11:00:00Z" },
+        "delivery": { "startsAt": null, "endsAt": "2030-01-02T17:00:00Z" },
+        "compensation": { "amount": 340, "currency": "EUR" },
+        "requirements": { "description": "Synthetic load of training pallets", "vehicleRequirements": null }
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000003",
+      "ownerId": "10000000-0000-4000-8000-000000000002",
+      "details": {
+        "origin": "Fern depot",
+        "pickupCoordinates": { "latitude": 0, "longitude": 1 },
+        "destination": "Willow depot",
+        "pickup": { "startsAt": "2030-01-02T09:00:00Z", "endsAt": "2030-01-02T11:00:00Z" },
+        "delivery": { "startsAt": null, "endsAt": "2030-01-02T17:00:00Z" },
+        "compensation": { "amount": 360, "currency": "EUR" },
+        "requirements": { "description": "Synthetic load of empty training barrels", "vehicleRequirements": null }
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000004",
+      "ownerId": "10000000-0000-4000-8000-000000000001",
+      "details": {
+        "origin": "Willow depot",
+        "pickupCoordinates": { "latitude": 0, "longitude": 2 },
+        "destination": "Alder depot",
+        "pickup": { "startsAt": "2030-01-02T09:00:00Z", "endsAt": "2030-01-02T11:00:00Z" },
+        "delivery": { "startsAt": null, "endsAt": "2030-01-02T17:00:00Z" },
+        "compensation": { "amount": 380, "currency": "EUR" },
+        "requirements": { "description": "Synthetic load of training bundles", "vehicleRequirements": null }
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000005",
+      "ownerId": "10000000-0000-4000-8000-000000000002",
+      "details": {
+        "origin": "Unsurveyed depot",
+        "pickupCoordinates": null,
+        "destination": "Fern depot",
+        "pickup": { "startsAt": "2030-01-02T09:00:00Z", "endsAt": "2030-01-02T11:00:00Z" },
+        "delivery": { "startsAt": null, "endsAt": "2030-01-02T17:00:00Z" },
+        "compensation": { "amount": 300, "currency": "EUR" },
+        "requirements": { "description": "Synthetic load from an older listing", "vehicleRequirements": null }
       }
     }
   ]

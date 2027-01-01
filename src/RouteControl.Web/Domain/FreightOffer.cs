@@ -20,7 +20,10 @@ public sealed record FreightOfferDraft(
     FreightTimeWindow Pickup,
     FreightDelivery Delivery,
     FreightCompensation Compensation,
-    FreightRequirements Requirements);
+    FreightRequirements Requirements)
+{
+    public GeoCoordinates? PickupCoordinates { get; init; }
+}
 
 public sealed class FreightOffer
 {
