@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using ServiceHub.Authentication;
+using ServiceHub.Demo;
 using ServiceHub.Domain;
 using ServiceHub.Web;
 using Xunit;
@@ -78,12 +79,13 @@ public sealed partial class SignInTests : IDisposable
         Assert.Equal(alice, await GetProfile(restartedClient, newCookie));
     }
 
-    private async Task<WebApplication> Start(string? externalStorageDirectory = null, bool invitations = false)
+    private async Task<WebApplication> Start(string? externalStorageDirectory = null, bool invitations = false,
+        DemoRoot? demo = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             ContentRootPath = directory.FullName,
-            EnvironmentName = "Production"
+            EnvironmentName = demo is null ? "Production" : "Test"
         });
         if (externalStorageDirectory is not null)
         {
@@ -112,7 +114,7 @@ public sealed partial class SignInTests : IDisposable
         {
             options.Backchannel = new HttpClient(new SimulatedGoogle());
         });
-        var app = ServiceHubApplication.Build(builder);
+        var app = ServiceHubApplication.Build(builder, demo);
         app.MapGet("/modules/example", () => "protected module");
         MapSyntheticRecords(app);
         await app.StartAsync();

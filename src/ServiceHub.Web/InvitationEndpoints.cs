@@ -1,6 +1,5 @@
 using System.Net.Mail;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.DataProtection;
@@ -14,7 +13,6 @@ internal static class InvitationEndpoints
     // Retain the published cookie name and data protection purpose across the internal rename.
     private const string CookieName = "__Host-RouteControlInvitation";
     private const string AcceptPath = "/invitations/accept";
-    private static readonly TimeSpan Lifetime = TimeSpan.FromDays(2);
 
     public static void Map(WebApplication app)
     {
@@ -95,22 +93,20 @@ internal static class InvitationEndpoints
             return Results.BadRequest("Enter one delivery email address.");
         }
         var transport = context.RequestServices.GetService<IInvitationEmailTransport>();
-        if (transport is null || !Uri.TryCreate(configuration["Invitations:Origin"], UriKind.Absolute, out var origin) ||
-            origin.Scheme != Uri.UriSchemeHttps || origin.UserInfo.Length != 0 || origin.AbsolutePath != "/" ||
-            origin.Query.Length != 0 || origin.Fragment.Length != 0)
+        if (transport is null || !InvitationToken.TryOrigin(configuration["Invitations:Origin"], out var origin))
         {
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
 
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var token = InvitationToken.Create();
         var invitation = new PendingInvitation(Guid.NewGuid().ToString("N"), email,
-            DateTimeOffset.UtcNow.Add(Lifetime).ToUnixTimeSeconds());
-        if (!users.CreateInvitation(admin.User, admin.Workspace, invitation, Hash(token)))
+            DateTimeOffset.UtcNow.Add(InvitationToken.Lifetime).ToUnixTimeSeconds());
+        if (!users.CreateInvitation(admin.User, admin.Workspace, invitation, InvitationToken.Digest(token)))
         {
             return Results.NotFound();
         }
 
-        var link = new Uri(origin, "/invitations/open#" + token);
+        var link = InvitationToken.Link(origin, token);
         var preview = await transport.SendAsync(new(email, link), context.RequestAborted);
         var path = $"/workspaces/{admin.Workspace}/invitations";
         return preview is null
@@ -180,14 +176,14 @@ internal static class InvitationEndpoints
             return Results.NotFound();
         }
 
-        var hash = Hash(token);
+        var hash = InvitationToken.Digest(token);
         if (users.FindInvitation(hash, Now()) is null)
         {
             return Results.NotFound();
         }
 
         var options = PendingCookie();
-        options.MaxAge = Lifetime;
+        options.MaxAge = InvitationToken.Lifetime;
         context.Response.Cookies.Append(CookieName, protection.CreateProtector(CookieName).Protect(hash), options);
         return Results.Redirect(AcceptPath);
     }
@@ -288,7 +284,6 @@ internal static class InvitationEndpoints
         context.Response.Headers["X-Frame-Options"] = "DENY";
     }
 
-    private static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(token)));
     private static string Encode(string value) => HtmlEncoder.Default.Encode(value);
     private static long Now() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 }

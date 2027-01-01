@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Authorization;
 using ServiceHub.Authentication;
+using ServiceHub.Demo;
 using ServiceHub.Domain;
 using ServiceHub.Storage;
 
@@ -46,28 +47,31 @@ public static class ServiceHubApplication
         return true;
     }
 
-    public static WebApplication Build(WebApplicationBuilder builder)
+    public static WebApplication Build(WebApplicationBuilder builder) => Build(builder, null);
+
+    internal static WebApplication Build(WebApplicationBuilder builder, DemoRoot? demo)
     {
+        if (demo is not null && demo.Mode != builder.Environment.EnvironmentName)
+        {
+            throw new InvalidOperationException("Demo mode must match the web host environment.");
+        }
         var configuration = builder.Configuration;
-        var contentRoot = builder.Environment.ContentRootPath;
-        var defaultStorageRoot = configuration["Storage:Path"] is null ||
-            configuration["Marketplace:Directory"] is null || configuration["Storage:WorkspaceRoot"] is null
-            ? DefaultStorageRoot(contentRoot, File.GetAttributes) : contentRoot;
-        var path = Path.GetFullPath(configuration["Storage:Path"] ??
-            Path.Combine(defaultStorageRoot, "data/routecontrol.db"), contentRoot);
-        var marketplaceDirectory = Path.GetFullPath(configuration["Marketplace:Directory"] ??
-            Path.Combine(defaultStorageRoot, "data/marketplace"), contentRoot);
-        var workspaceRoot = Path.GetFullPath(configuration["Storage:WorkspaceRoot"] ??
-            Path.Combine(defaultStorageRoot, "data/workspaces"), contentRoot);
-        var webRoot = builder.Environment.WebRootPath ?? Path.Combine(contentRoot, "wwwroot");
+        var generation = demo?.Published;
+        var ordinary = OrdinaryStorage(builder);
+        var path = generation?.Central ?? ordinary.Central;
+        var workspaceRoot = generation?.Workspaces ?? ordinary.Workspaces;
+        var webRoot = PublicRoot(builder.Environment);
+        demo?.RequireSeparateFromApplicationStorage(webRoot, ordinary.ProtectedPaths);
+        var marketplaceDirectory = generation?.Marketplace ?? ordinary.Marketplace;
         var marketplacePath = SqliteFreightOffers.DatabasePath(marketplaceDirectory);
         SqliteStoragePaths.RequireSeparate(path, marketplacePath);
-        if (IsWithin(webRoot, workspaceRoot) || IsWithin(workspaceRoot, webRoot) ||
-            IsWithin(workspaceRoot, marketplaceDirectory) || IsWithin(marketplaceDirectory, workspaceRoot) ||
-            new[] { path, path + "-journal", path + "-wal", path + "-shm" }.Any(file => IsWithin(workspaceRoot, file)))
+        if (SqliteStoragePaths.IsWithin(webRoot, workspaceRoot) || SqliteStoragePaths.IsWithin(workspaceRoot, webRoot) ||
+            SqliteStoragePaths.IsWithin(workspaceRoot, marketplaceDirectory) || SqliteStoragePaths.IsWithin(marketplaceDirectory, workspaceRoot) ||
+            new[] { path, path + "-journal", path + "-wal", path + "-shm" }.Any(file => SqliteStoragePaths.IsWithin(workspaceRoot, file)))
         {
             throw new InvalidOperationException("Workspace storage must be separate from public files, the central database and the marketplace.");
         }
+        generation?.ReadReady();
         var users = new SqliteUsers(path);
         users.Initialize();
         builder.Services.AddSingleton<IUserProfiles>(users);
@@ -81,7 +85,15 @@ public static class ServiceHubApplication
             builder.Services.AddTransient<IInvitationEmailTransport, PreviewInvitationEmailTransport>();
         }
 
-        builder.Services.AddSingleton<IFreightOfferRepository>(_ => new SqliteFreightOffers(marketplaceDirectory));
+        if (generation is not null)
+        {
+            builder.Services.AddSingleton<IFreightOfferRepository>(new SqliteFreightOffers(marketplaceDirectory));
+            builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        }
+        else
+        {
+            builder.Services.AddSingleton<IFreightOfferRepository>(_ => new SqliteFreightOffers(marketplaceDirectory));
+        }
         builder.Services.AddSingleton<FreightMarketplace>();
 
         var authentication = builder.Services.AddAuthentication(ExternalAuthentication.SessionScheme);
@@ -152,11 +164,25 @@ public static class ServiceHubApplication
     private static UserProfile? CurrentProfile(ClaimsPrincipal principal, IUserProfiles users) =>
         CurrentUser(principal) is { } id ? users.Find(id) : null;
 
-    private static bool IsWithin(string directory, string path)
+    internal static string PublicRoot(IWebHostEnvironment environment) =>
+        environment.WebRootPath ?? Path.Combine(environment.ContentRootPath, "wwwroot");
+
+    internal static ApplicationStorage OrdinaryStorage(WebApplicationBuilder builder)
     {
-        var relative = Path.GetRelativePath(directory, path);
-        return !Path.IsPathRooted(relative) && relative != ".." &&
-            !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        var contentRoot = builder.Environment.ContentRootPath;
+        var configuration = builder.Configuration;
+        var defaultStorageRoot = configuration["Storage:Path"] is null ||
+            configuration["Marketplace:Directory"] is null || configuration["Storage:WorkspaceRoot"] is null
+            ? DefaultStorageRoot(contentRoot, File.GetAttributes) : contentRoot;
+        return new(
+            Path.GetFullPath(configuration["Storage:Path"] ?? Path.Combine(defaultStorageRoot, "data/routecontrol.db"), contentRoot),
+            Path.GetFullPath(configuration["Storage:WorkspaceRoot"] ?? Path.Combine(defaultStorageRoot, "data/workspaces"), contentRoot),
+            Path.GetFullPath(configuration["Marketplace:Directory"] ?? Path.Combine(defaultStorageRoot, "data/marketplace"), contentRoot));
+    }
+
+    internal sealed record ApplicationStorage(string Central, string Workspaces, string Marketplace)
+    {
+        public string[] ProtectedPaths => [Workspaces, Marketplace, .. SqliteStoragePaths.DatabaseFiles(Central)];
     }
 
     internal static IResult Page(string heading, string body) =>

@@ -6,6 +6,7 @@ namespace ServiceHub.Storage;
 
 public sealed class SqliteFreightOffers : IFreightOfferRepository
 {
+    internal const long SchemaVersion = 51001;
     private readonly string path;
     private readonly string connectionString;
 
@@ -38,17 +39,17 @@ public sealed class SqliteFreightOffers : IFreightOfferRepository
         switch (version)
         {
             case 0L when Equals(command.ExecuteScalar(), 0L):
-                command.CommandText = """
+                command.CommandText = $"""
                     CREATE TABLE freight_offers (
                         id TEXT PRIMARY KEY NOT NULL,
                         owner_id TEXT NOT NULL,
                         details TEXT NOT NULL
                     );
-                    PRAGMA user_version = 51001;
+                    PRAGMA user_version = {SchemaVersion};
                     """;
                 command.ExecuteNonQuery();
                 break;
-            case 51001L:
+            case SchemaVersion:
                 command.CommandText = "SELECT id, owner_id, details FROM freight_offers LIMIT 0";
                 using (command.ExecuteReader()) { }
                 break;

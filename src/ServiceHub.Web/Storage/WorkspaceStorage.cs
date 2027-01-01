@@ -42,9 +42,11 @@ internal sealed class SqliteWorkspaceStorage(string root, string centralPath, st
         transaction.Commit();
     }
 
-    public DbConnection Open(WorkspaceId id)
+    public DbConnection Open(WorkspaceId id) => Open(id, SqliteOpenMode.ReadWrite);
+
+    private DbConnection Open(WorkspaceId id, SqliteOpenMode mode)
     {
-        var connection = Connect(DatabasePath(id));
+        var connection = Connect(DatabasePath(id), mode);
         try
         {
             using var command = connection.CreateCommand();
@@ -62,7 +64,33 @@ internal sealed class SqliteWorkspaceStorage(string root, string centralPath, st
         }
     }
 
-    private string DatabasePath(WorkspaceId id)
+    internal void AddFixtureNote(WorkspaceId id, string note)
+    {
+        using var connection = Open(id);
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            CREATE TABLE demo_note (id INTEGER PRIMARY KEY CHECK (id = 1), note TEXT NOT NULL);
+            INSERT INTO demo_note (id, note) VALUES (1, $note);
+            """;
+        var value = command.CreateParameter();
+        value.ParameterName = "$note";
+        value.Value = note;
+        command.Parameters.Add(value);
+        command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
+    internal string? ReadFixtureNote(WorkspaceId id)
+    {
+        using var connection = Open(id, SqliteOpenMode.ReadOnly);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT note FROM demo_note WHERE id = 1";
+        return command.ExecuteScalar() as string;
+    }
+
+    internal string DatabasePath(WorkspaceId id)
     {
         var path = Path.Combine(root, id.ToString(), DatabaseName);
         try
@@ -77,12 +105,12 @@ internal sealed class SqliteWorkspaceStorage(string root, string centralPath, st
         return path;
     }
 
-    private static SqliteConnection Connect(string path)
+    private static SqliteConnection Connect(string path, SqliteOpenMode mode = SqliteOpenMode.ReadWrite)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = path,
-            Mode = SqliteOpenMode.ReadWrite,
+            Mode = mode,
             ForeignKeys = true,
             Pooling = false
         }.ToString());
