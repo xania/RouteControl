@@ -110,8 +110,7 @@ internal static class MarketplaceEndpoints
             startsAt = start;
         }
 
-        if (!decimal.TryParse(form["amount"].ToString(), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-            CultureInfo.InvariantCulture, out var amount))
+        if (!ParseExactAmount(form["amount"].ToString(), out var amount))
         {
             return (null, "Enter a valid compensation amount.");
         }
@@ -121,6 +120,20 @@ internal static class MarketplaceEndpoints
             new(pickupStart, pickupEnd), new(startsAt, deliveryEnd),
             new(amount, form["currency"].ToString().Trim()),
             new(form["description"].ToString().Trim(), vehicle.Length == 0 ? null : vehicle)), null);
+    }
+
+    private static bool ParseExactAmount(string value, out decimal amount)
+    {
+        return decimal.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture, out amount) &&
+            NormalizeAmount(value) == NormalizeAmount(amount.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static string NormalizeAmount(string value)
+    {
+        // Compare magnitudes for precision. The domain validates the parsed sign.
+        var magnitude = value.TrimStart('+', '-').TrimStart('0');
+        return magnitude.Contains('.') ? magnitude.TrimEnd('0').TrimEnd('.') : magnitude;
     }
 
     private static bool ParseUtc(string value, out DateTimeOffset time) =>

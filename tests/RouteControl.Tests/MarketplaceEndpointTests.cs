@@ -76,6 +76,9 @@ public sealed partial class SignInTests
             ("deliveryStart", "2027-02-03T09:00"),
             ("deliveryEnd", "2027-02-02"),
             ("amount", "-1"),
+            ("amount", "-0.00000000000000000000000000001"),
+            ("amount", "0.00000000000000000000000000001"),
+            ("amount", "100.000000000000000000000000001"),
             ("currency", "EU"),
             ("description", "")
         })
