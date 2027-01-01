@@ -212,9 +212,9 @@ internal static class InvitationEndpoints
         {
             return Results.NotFound();
         }
-        var account = profile.Email ?? profile.DisplayName ?? user.Value.ToString("D");
+        var account = profile.Email ?? profile.DisplayName ?? "this account";
         return RouteControlApplication.Page("Accept workspace invitation", $"""
-            <p>Join {Encode(target.Name)} as {Encode(account)}.</p>
+            <p>Join {Encode(target.Name)} as {Encode(account)} (account ID {user.Value:D}).</p>
             <form method="post" action="{AcceptPath}">
             {FormToken(context, antiforgery)}
             <input type="hidden" name="invitation" value="{target.Id}">
