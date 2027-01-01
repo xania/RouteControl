@@ -40,6 +40,7 @@ internal sealed partial class SqliteUsers(string path) : IUserProfiles, IExterna
                 break;
             case 1L:
             case 2L:
+            case 3L:
                 break;
             default:
                 throw new InvalidOperationException("Unsupported ServiceHub database version.");
@@ -64,6 +65,23 @@ internal sealed partial class SqliteUsers(string path) : IUserProfiles, IExterna
                         REFERENCES memberships(user_id, workspace_id) ON DELETE CASCADE
                 );
                 PRAGMA user_version = 2;
+                """;
+            command.ExecuteNonQuery();
+        }
+        if (version < 3)
+        {
+            command.CommandText = """
+                CREATE TABLE workspace_invitations (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+                    token_hash TEXT NOT NULL UNIQUE,
+                    delivery_email TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    redeemed_by TEXT REFERENCES users(id),
+                    revoked INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX invitations_by_workspace ON workspace_invitations(workspace_id);
+                PRAGMA user_version = 3;
                 """;
             command.ExecuteNonQuery();
         }
