@@ -524,6 +524,56 @@ public sealed class FreightMarketplaceTests : IDisposable
         Assert.False(Directory.Exists(externalWorkspaceRoot));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RenamedProjectRejectsUnusableLegacyPathWithoutCreatingReplacementDatabase(bool fileAtRoot)
+    {
+        var oldRoot = Path.Combine(directory.FullName, "RouteControl.Web");
+        var newRoot = Directory.CreateDirectory(Path.Combine(directory.FullName, "ServiceHub.Web")).FullName;
+        var invalid = fileAtRoot ? oldRoot : Path.Combine(Directory.CreateDirectory(oldRoot).FullName, "data");
+        var contents = new byte[] { 7, 8, 9 };
+        File.WriteAllBytes(invalid, contents);
+
+        Assert.Throws<IOException>(() => ServiceHubApplication.Build(CreateBuilder(null, null, newRoot)));
+
+        Assert.False(Directory.Exists(Path.Combine(newRoot, "data")));
+        Assert.Equal(contents, File.ReadAllBytes(invalid));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void RenamedProjectPropagatesLegacyProbeFailure(bool failureAtRoot, bool permissionDenied)
+    {
+        var oldRoot = Path.Combine(directory.FullName, "RouteControl.Web");
+        var newRoot = Path.Combine(directory.FullName, "ServiceHub.Web");
+        var failurePath = failureAtRoot ? oldRoot : Path.Combine(oldRoot, "data");
+        Exception failure = permissionDenied
+            ? new UnauthorizedAccessException("Synthetic access denial")
+            : new IOException("Synthetic I/O failure");
+
+        Assert.Same(failure, Record.Exception(() => ServiceHubApplication.DefaultStorageRoot(newRoot,
+            path => path == failurePath ? throw failure : FileAttributes.Directory)));
+        Assert.False(Directory.Exists(Path.Combine(newRoot, "data")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RenamedProjectCreatesDefaultDatabaseWhenLegacyDataIsActuallyAbsent(bool rootExists)
+    {
+        if (rootExists)
+            Directory.CreateDirectory(Path.Combine(directory.FullName, "RouteControl.Web"));
+        var newRoot = Directory.CreateDirectory(Path.Combine(directory.FullName, "ServiceHub.Web")).FullName;
+
+        await using var app = ServiceHubApplication.Build(CreateBuilder(null, null, newRoot));
+
+        Assert.True(File.Exists(Path.Combine(newRoot, "data", "routecontrol.db")));
+    }
+
     private WebApplicationBuilder CreateBuilder(string? profilePath, string? marketplaceDirectory = "market",
         string? contentRoot = null, string? externalWorkspaceRoot = null)
     {

@@ -13,7 +13,7 @@ namespace ServiceHub.Web;
 
 public static class ServiceHubApplication
 {
-    private static string DefaultStorageRoot(string contentRoot)
+    internal static string DefaultStorageRoot(string contentRoot, Func<string, FileAttributes> getAttributes)
     {
         var root = contentRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         if (Path.GetFileName(root) != "ServiceHub.Web")
@@ -21,14 +21,37 @@ public static class ServiceHubApplication
 
         // Git leaves ignored data in the previous project directory across the rename.
         var legacyRoot = Path.GetFullPath("../RouteControl.Web", contentRoot);
-        return Directory.Exists(Path.Combine(legacyRoot, "data")) ? legacyRoot : contentRoot;
+        return ExistingDirectory(legacyRoot, getAttributes)
+            && ExistingDirectory(Path.Combine(legacyRoot, "data"), getAttributes)
+            ? legacyRoot : contentRoot;
+    }
+
+    private static bool ExistingDirectory(string path, Func<string, FileAttributes> getAttributes)
+    {
+        FileAttributes attributes;
+        try
+        {
+            attributes = getAttributes(path);
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+
+        // Unlike Directory.Exists, do not treat access or I/O failure as absence.
+        // Do not create a new database when an existing legacy path is unusable.
+        if ((attributes & FileAttributes.Directory) == 0 ||
+            (attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Legacy storage path must be an ordinary directory.");
+
+        return true;
     }
 
     public static WebApplication Build(WebApplicationBuilder builder)
     {
         var configuration = builder.Configuration;
         var contentRoot = builder.Environment.ContentRootPath;
-        var defaultStorageRoot = DefaultStorageRoot(contentRoot);
+        var defaultStorageRoot = configuration["Storage:Path"] is null ||
+            configuration["Marketplace:Directory"] is null || configuration["Storage:WorkspaceRoot"] is null
+            ? DefaultStorageRoot(contentRoot, File.GetAttributes) : contentRoot;
         var path = Path.GetFullPath(configuration["Storage:Path"] ??
             Path.Combine(defaultStorageRoot, "data/routecontrol.db"), contentRoot);
         var marketplaceDirectory = Path.GetFullPath(configuration["Marketplace:Directory"] ??

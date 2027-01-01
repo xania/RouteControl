@@ -33,8 +33,10 @@ client secret through a private environment or secret manager.
 The default central database filename `routecontrol.db` is retained for compatibility.
 If the `ServiceHub.Web` content root has a sibling `RouteControl.Web/data`
 directory from an older checkout, the default central, workspace, and marketplace
-stores use that directory. Explicit storage settings take precedence and resolve
-relative paths against the current content root.
+stores use that directory. When default storage is needed, startup fails on
+legacy directory access or I/O errors rather than creating a replacement database.
+Explicit storage settings take precedence and resolve relative paths against the
+current content root.
 
 The app creates or upgrades the central database at startup. Reuse all
 configured storage locations across runs to preserve profiles, membership,
