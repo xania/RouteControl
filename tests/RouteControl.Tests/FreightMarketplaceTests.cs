@@ -63,6 +63,7 @@ public sealed class FreightMarketplaceTests : IDisposable
         var earlier = Pickup.ToOffset(TimeSpan.FromHours(4)).AddTicks(-1);
         FreightOfferDraft[] invalid =
         [
+            draft with { PickupCoordinates = null },
             draft with { Origin = null! },
             draft with { Destination = " " },
             draft with { Destination = "\uD800" },
@@ -497,7 +498,8 @@ public sealed class FreightMarketplaceTests : IDisposable
         new FreightTimeWindow(Pickup, Pickup.AddHours(1)),
         new FreightDelivery(Pickup.AddHours(2), Pickup.AddHours(3)),
         new FreightCompensation(1234567890123456789.012345678m, "EUR"),
-        new FreightRequirements("One sealed crate", "Covered vehicle"));
+        new FreightRequirements("One sealed crate", "Covered vehicle"))
+        { PickupCoordinates = new GeoCoordinates(52, 4) };
 
     public void Dispose() => directory.Delete(recursive: true);
 }

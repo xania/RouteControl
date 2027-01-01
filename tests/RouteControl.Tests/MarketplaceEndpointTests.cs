@@ -80,6 +80,9 @@ public sealed partial class SignInTests
             ("amount", "0.00000000000000000000000000001"),
             ("amount", "100.000000000000000000000000001"),
             ("currency", "EU"),
+            ("pickupCoordinates", ""),
+            ("pickupCoordinates", "91, 0"),
+            ("pickupCoordinates", "0, NaN"),
             ("description", "")
         })
         {
@@ -121,6 +124,7 @@ public sealed partial class SignInTests
         var fields = new Dictionary<string, string>
         {
             ["origin"] = "Rotterdam <port>",
+            ["pickupCoordinates"] = "51.9, 4.5",
             ["destination"] = "Antwerp",
             ["pickupStart"] = "2027-02-01T08:00",
             ["pickupEnd"] = "2027-02-01T10:00",

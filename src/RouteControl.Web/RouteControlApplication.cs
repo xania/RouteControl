@@ -62,6 +62,10 @@ public static class RouteControlApplication
             builder.Services.AddSingleton<IFreightOfferRepository>(_ => new SqliteFreightOffers(marketplaceDirectory));
         }
         builder.Services.AddSingleton<FreightMarketplace>();
+        if (generation is not null || builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Test"))
+        {
+            builder.Services.AddSingleton<ILocationLookup, FictionalLocationLookup>();
+        }
 
         var authentication = builder.Services.AddAuthentication(ExternalAuthentication.SessionScheme);
         ExternalAuthentication.AddSession(authentication);

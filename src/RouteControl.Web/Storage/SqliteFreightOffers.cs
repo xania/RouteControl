@@ -82,9 +82,11 @@ public sealed class SqliteFreightOffers : IFreightOfferRepository
         command.CommandText = "SELECT id, owner_id, details FROM freight_offers ORDER BY id";
         using var reader = command.ExecuteReader();
         var offers = new List<FreightOffer>();
+        // Older details can omit the nullable pickup property. A coordinate object needs both numbers.
+        var serialization = new JsonSerializerOptions { RespectRequiredConstructorParameters = true };
         while (reader.Read())
         {
-            var details = JsonSerializer.Deserialize<FreightOfferDraft>(reader.GetString(2))
+            var details = JsonSerializer.Deserialize<FreightOfferDraft>(reader.GetString(2), serialization)
                 ?? throw new InvalidDataException("The freight offer has no details.");
             offers.Add(FreightOffer.Create(new FreightOfferId(Guid.Parse(reader.GetString(0))),
                 new UserId(Guid.Parse(reader.GetString(1))), details));
