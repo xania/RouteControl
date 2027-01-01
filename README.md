@@ -1,6 +1,6 @@
-# RouteControl
+# ServiceHub
 
-RouteControl is a .NET 10 application for freight route planning. The
+ServiceHub is a .NET 10 application for freight route planning. The
 application supports Google sign-in, a private profile dashboard, and isolated
 workspaces.
 
@@ -10,14 +10,14 @@ Install the .NET 10 SDK and PowerShell 7.4 or later. Trust the ASP.NET Core
 development certificate once, then run the app on the documented local HTTPS URL.
 
     dotnet dev-certs https --trust
-    dotnet run --project src/RouteControl.Web -- --urls https://localhost:7043
+    dotnet run --project src/ServiceHub.Web -- --urls https://localhost:7043
 
 Open https://localhost:7043. The home page and `/health` are available without
 Google configuration. To enable sign-in, create a Google OAuth **Web application**
 client with `https://localhost:7043/signin-google` as an authorized redirect URI.
 Configure the Google consent screen for an external audience and make it available
 to the intended accounts. Google's Testing publication status limits access to
-its configured test users. RouteControl applies no email or domain allowlist.
+its configured test users. ServiceHub applies no email or domain allowlist.
 
 Set these environment variables in the process that runs the app. Supply the
 client secret through a private environment or secret manager.
@@ -29,6 +29,14 @@ client secret through a private environment or secret manager.
 | `Storage__Path` | Optional central SQLite file path. Defaults to `data/routecontrol.db` under the application content root. |
 | `Storage__WorkspaceRoot` | Optional workspace storage root. Defaults to `data/workspaces` under the application content root. |
 | `Marketplace__Directory` | Optional directory for the global `marketplace.db` file. Defaults to `data/marketplace` under the application content root. |
+
+The default central database filename `routecontrol.db` is retained for compatibility.
+If the `ServiceHub.Web` content root has a sibling `RouteControl.Web/data`
+directory from an older checkout, the default central, workspace, and marketplace
+stores use that directory. When default storage is needed, startup fails on
+legacy directory access or I/O errors rather than creating a replacement database.
+Explicit storage settings take precedence and resolve relative paths against the
+current content root.
 
 The app creates or upgrades the central database at startup. Reuse all
 configured storage locations across runs to preserve profiles, membership,
@@ -87,6 +95,8 @@ For local testing, set the environment to Development and set
 development transport displays a delivery preview for the supplied address so
 you can copy the link into a separate browser session. It sends no email.
 A production transport has not been configured.
+
+The existing invitation cookie name and data protection purpose, __Host-RouteControlInvitation, are retained for compatibility across the internal rename.
 
 Invitation links expire after 48 hours and should be handled like passwords.
 The recipient signs in with their own account and confirms acceptance before
