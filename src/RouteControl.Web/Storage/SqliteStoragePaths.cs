@@ -118,6 +118,14 @@ internal static class SqliteStoragePaths
         }
     }
 
+    internal static void RejectDescendantMounts(string directory)
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            LinuxMountPaths.RejectDescendantMounts(directory, File.ReadLines("/proc/self/mountinfo"));
+        }
+    }
+
     internal static bool OverlapsDirectory(string directory, string otherPath) =>
         OverlapsDirectory(directory, otherPath, ExistingDirectoryIdentity) ||
         (OperatingSystem.IsLinux() && LinuxMountPaths.Overlap(directory, otherPath,

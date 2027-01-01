@@ -5,7 +5,7 @@ using RouteControl.Storage;
 
 namespace RouteControl.Demo;
 
-internal sealed record DemoGeneration(string DirectoryPath)
+internal sealed record DemoGeneration(string DirectoryPath, string RootPath)
 {
     public string Central => Path.Combine(DirectoryPath, "routecontrol.db");
     public string Marketplace => Path.Combine(DirectoryPath, "marketplace");
@@ -14,6 +14,7 @@ internal sealed record DemoGeneration(string DirectoryPath)
 
     public ImmutableArray<SeedWorkspace> ReadReady()
     {
+        SqliteStoragePaths.RejectDescendantMounts(RootPath);
         SqliteStoragePaths.RejectLinks(Manifest);
         var bytes = File.ReadAllBytes(Manifest);
         var manifest = JsonSerializer.Deserialize<DemoManifest>(bytes, new JsonSerializerOptions
@@ -85,7 +86,7 @@ internal sealed class DemoRoot
     }
 
     public string Mode { get; }
-    public DemoGeneration Published => new(Path.Combine(path, "generation"));
+    public DemoGeneration Published => new(Path.Combine(path, "generation"), path);
 
     public static void RequireMode(string mode)
     {
@@ -127,6 +128,7 @@ internal sealed class DemoRoot
     public void RequireSeparateFromApplicationStorage(string publicRoot, IEnumerable<string> ordinaryStoragePaths)
     {
         SqliteStoragePaths.RejectLinkedDirectory(path);
+        SqliteStoragePaths.RejectDescendantMounts(path);
         SqliteStoragePaths.RejectLinkedDirectory(publicRoot);
         if (SqliteStoragePaths.OverlapsDirectory(path, publicRoot) ||
             ordinaryStoragePaths.Any(storagePath => SqliteStoragePaths.OverlapsDirectory(path, storagePath)))
@@ -137,6 +139,7 @@ internal sealed class DemoRoot
 
     public void RequireEmpty()
     {
+        SqliteStoragePaths.RejectDescendantMounts(path);
         if (Directory.EnumerateFileSystemEntries(path).Any(entry => Path.GetFileName(entry) != MarkerName))
         {
             throw new IOException("Build requires a fresh marked demo root.");
@@ -145,7 +148,8 @@ internal sealed class DemoRoot
 
     public DemoGeneration CreateStage()
     {
-        var stage = new DemoGeneration(Path.Combine(path, "staging-" + Guid.NewGuid().ToString("N")));
+        SqliteStoragePaths.RejectDescendantMounts(path);
+        var stage = new DemoGeneration(Path.Combine(path, "staging-" + Guid.NewGuid().ToString("N")), path);
         SqliteStoragePaths.RejectLinks(stage.Central);
         Directory.CreateDirectory(stage.DirectoryPath);
         return stage;

@@ -2,6 +2,34 @@ namespace RouteControl.Storage;
 
 internal static class LinuxMountPaths
 {
+    // A disposable demo root may be hosted by a mount, but must own every
+    // path below it. Even an internally consistent generation from another
+    // release could otherwise be exposed by a bind-mounted descendant.
+    internal static void RejectDescendantMounts(string directory, IEnumerable<string> mountInfo)
+    {
+        if (!directory.StartsWith("/", StringComparison.Ordinal))
+        {
+            throw new IOException("Expected an absolute Linux demo root.");
+        }
+
+        var root = directory.TrimEnd('/');
+        var mounts = mountInfo.Select(Parse).ToArray();
+        if (mounts.Any(mount => !mount.Target.StartsWith("/", StringComparison.Ordinal)))
+        {
+            throw new IOException("Invalid Linux mount information.");
+        }
+        var targets = mounts.Select(mount => mount.Target.TrimEnd('/')).ToArray();
+        if (!targets.Any(target => root == target || root.StartsWith(target + "/", StringComparison.Ordinal)))
+        {
+            throw new IOException("Could not locate a demo root in Linux mount information.");
+        }
+
+        if (targets.Any(target => target != root && target.StartsWith(root + "/", StringComparison.Ordinal)))
+        {
+            throw new IOException("Mount boundaries beneath the disposable demo root are forbidden.");
+        }
+    }
+
     internal static bool Overlap(string first, string second, IEnumerable<string> mountInfo)
     {
         var mounts = mountInfo.Select(Parse).ToArray();

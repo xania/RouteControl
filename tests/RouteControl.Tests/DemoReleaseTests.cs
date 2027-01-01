@@ -212,6 +212,49 @@ public sealed partial class SignInTests
     }
 
     [Theory]
+    [InlineData("generation")]
+    [InlineData("generation/workspaces")]
+    [InlineData("generation/routecontrol.db")]
+    public void LinuxDemoRootRejectsDescendantMountFromPreviousRelease(string descendant)
+    {
+        const string root = "/release/current/routecontrol-demo-data";
+        string[] mounts =
+        [
+            "1 0 8:1 / / rw - ext4 /dev/example rw",
+            $"2 1 8:1 /release/previous/routecontrol-demo-data/{descendant} {root}/{descendant} rw - ext4 /dev/example rw"
+        ];
+
+        var error = Assert.Throws<IOException>(() => LinuxMountPaths.RejectDescendantMounts(root, mounts));
+        Assert.Contains("beneath the disposable demo root", error.Message);
+    }
+
+    [Fact]
+    public void LinuxDemoRootAllowsItsOwnMountAndUnrelatedPrefixSibling()
+    {
+        const string root = "/release/current demo/routecontrol-demo-data";
+        string[] mounts =
+        [
+            "1 0 8:1 / / rw - ext4 /dev/example rw",
+            @"2 1 8:1 /release /release/current\040demo rw - ext4 /dev/example rw",
+            @"3 2 8:1 /isolated /release/current\040demo/routecontrol-demo-data rw - ext4 /dev/example rw",
+            @"4 2 8:1 /previous /release/current\040demo/routecontrol-demo-data-old/generation rw - ext4 /dev/example rw"
+        ];
+
+        LinuxMountPaths.RejectDescendantMounts(root, mounts);
+
+        string[] redirected = [.. mounts,
+            @"5 3 8:1 /previous/generation /release/current\040demo/routecontrol-demo-data/generation rw - ext4 /dev/example rw"];
+        Assert.Throws<IOException>(() => LinuxMountPaths.RejectDescendantMounts(root, redirected));
+    }
+
+    [Fact]
+    public void LinuxDemoRootFailsClosedWithoutContainingMountInformation()
+    {
+        string[] mounts = ["1 0 8:1 / /other rw - ext4 /dev/example rw"];
+        Assert.Throws<IOException>(() => LinuxMountPaths.RejectDescendantMounts("/release/current/routecontrol-demo-data", mounts));
+    }
+
+    [Theory]
     [InlineData("Storage__WorkspaceRoot", true)]
     [InlineData("Marketplace__Directory", false)]
     [InlineData("Storage__Path", false)]
