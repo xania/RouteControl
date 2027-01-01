@@ -27,18 +27,21 @@ public sealed record FreightOfferDraft(
 
 public sealed class FreightOffer
 {
-    private FreightOffer(FreightOfferId id, UserId owner, FreightOfferDraft details)
+    private FreightOffer(FreightOfferId id, UserId owner, FreightOfferDraft details, DateTimeOffset publishedAt)
     {
         Id = id;
         Owner = owner;
         Details = details;
+        PublishedAt = publishedAt.ToUniversalTime();
     }
 
     public FreightOfferId Id { get; }
     public UserId Owner { get; }
     public FreightOfferDraft Details { get; }
+    public DateTimeOffset PublishedAt { get; }
 
-    internal static FreightOffer Create(FreightOfferId id, UserId owner, FreightOfferDraft details)
+    internal static FreightOffer Create(FreightOfferId id, UserId owner, FreightOfferDraft details,
+        DateTimeOffset publishedAt)
     {
         ArgumentNullException.ThrowIfNull(details);
         if (id.Value == Guid.Empty || owner.Value == Guid.Empty)
@@ -71,7 +74,7 @@ public sealed class FreightOffer
             throw new ArgumentException("Freight requirements contain missing or malformed text.", nameof(details));
         }
 
-        return new FreightOffer(id, owner, details);
+        return new FreightOffer(id, owner, details, publishedAt);
     }
 
     private static bool InvalidText(string value)

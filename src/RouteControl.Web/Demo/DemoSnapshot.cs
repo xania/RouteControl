@@ -8,7 +8,7 @@ namespace RouteControl.Demo;
 internal sealed record FixtureProfile(Guid Id, string Name);
 internal sealed record FixtureWorkspace(Guid Id, string Key, string Name, string Note);
 internal sealed record FixtureMembership(Guid ProfileId, Guid WorkspaceId, string Role);
-internal sealed record FixtureOffer(Guid Id, Guid OwnerId, FreightOfferDraft Details);
+internal sealed record FixtureOffer(Guid Id, Guid OwnerId, FreightOfferDraft Details, DateTimeOffset PublishedAt);
 internal sealed record FixtureSnapshot(int Version, ImmutableArray<FixtureProfile> Profiles,
     ImmutableArray<FixtureWorkspace> Workspaces, ImmutableArray<FixtureMembership> Memberships,
     ImmutableArray<FixtureOffer> Offers);
@@ -81,7 +81,7 @@ internal sealed record DemoSnapshot(FixtureSnapshot Fixtures, ImmutableArray<See
             {
                 throw Invalid();
             }
-            offers.Add(FreightOffer.Create(new(offer.Id), new(offer.OwnerId), offer.Details));
+            offers.Add(FreightOffer.Create(new(offer.Id), new(offer.OwnerId), offer.Details, offer.PublishedAt));
         }
         return new(fixtures, seeds, offers.ToImmutable());
     }

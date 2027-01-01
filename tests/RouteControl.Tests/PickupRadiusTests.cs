@@ -35,6 +35,15 @@ public sealed partial class SignInTests
         Assert.DoesNotContain("10000000-0000-4000-8000-000000000001", html);
         Assert.DoesNotContain("20000000-0000-4000-8000-000000000001", html);
         Assert.Contains("href=\"/marketplace\">Clear filter", html);
+        var headings = new[] { "Alder depot to Fern depot", "Birch depot to Willow depot", "Fern depot to Willow depot" };
+        Assert.Equal(headings.Reverse(), OfferHeadings(html));
+
+        using var oldest = await Get(client, search + "&sort=oldest", session);
+        oldest.EnsureSuccessStatusCode();
+        var oldestHtml = await oldest.Content.ReadAsStringAsync();
+        Assert.Equal(headings, OfferHeadings(oldestHtml));
+        Assert.Contains("value=\"oldest\" selected", oldestHtml);
+        Assert.Contains("href=\"/marketplace?sort=oldest\">Clear filter", oldestHtml);
 
         var justShort = Math.BitDecrement(boundary).ToString("R", CultureInfo.InvariantCulture);
         using var belowBoundary = await Get(client, $"/marketplace?centre=0%2C0&radius={justShort}", session);

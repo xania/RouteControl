@@ -25,6 +25,7 @@ internal static class MarketplaceEndpoints
         }
 
         var query = context.Request.Query;
+        var oldestFirst = query["sort"].ToString() == "oldest";
         var search = new MarketplaceSearch(query["place"].ToString(), query["centre"].ToString(),
             query["radius"].ToString());
         var (radius, error) = query["place"].Count > 1 || query["centre"].Count > 1 || query["radius"].Count > 1
@@ -33,10 +34,10 @@ internal static class MarketplaceEndpoints
         IEnumerable<FreightOffer> matches = [];
         if (error is null)
         {
-            var offers = marketplace.List();
+            var offers = marketplace.List(oldestFirst);
             matches = radius is null ? offers : radius.Match(offers);
         }
-        var rows = string.Concat(matches.Select(offer => OfferRow(offer.Details)));
+        var rows = string.Concat(matches.Select(OfferRow));
         var listing = error is not null
             ? $"""<p role="alert">{Encode(error)}</p>"""
             : rows.Length == 0 ? "<p>No offers found.</p>" : $"<ul>{rows}</ul>";
@@ -45,7 +46,7 @@ internal static class MarketplaceEndpoints
         return RouteControlApplication.Page("Freight marketplace", $"""
             <a href="/dashboard">Dashboard</a>
             <h2>Published offers</h2>
-            {SearchForm(search, lookup is not null)}
+            {SearchForm(search, lookup is not null, oldestFirst)}
             {listing}
             <h2>Publish an offer</h2>
             <form method="post" action="/marketplace">
@@ -66,18 +67,23 @@ internal static class MarketplaceEndpoints
             """);
     }
 
-    private static string SearchForm(MarketplaceSearch search, bool placeLookupAvailable)
+    private static string SearchForm(MarketplaceSearch search, bool placeLookupAvailable, bool oldestFirst)
     {
         var placeField = placeLookupAvailable
             ? $"""<p><label>Place <input name="place" value="{Encode(search.Place)}" placeholder="Alder depot"></label></p>"""
             : "";
+        var clearFilterUrl = oldestFirst ? "/marketplace?sort=oldest" : "/marketplace";
         return $"""
             <form method="get" action="/marketplace">
+                <p><label>Publication order <select name="sort">
+                    <option value="newest"{(oldestFirst ? "" : " selected")}>Newest first</option>
+                    <option value="oldest"{(oldestFirst ? " selected" : "")}>Oldest first</option>
+                </select></label></p>
                 {placeField}
                 <p><label>Search latitude, longitude <input name="centre" value="{Encode(search.Coordinates)}"></label></p>
-                <p><label>Radius (km) <input name="radius" type="number" min="0" step="any" required value="{Encode(search.Distance)}"></label></p>
-                <button type="submit">Search pickups</button>
-                <a href="/marketplace">Clear filter</a>
+                <p><label>Radius (km) <input name="radius" type="number" min="0" step="any" value="{Encode(search.Distance)}"></label></p>
+                <button type="submit">Apply</button>
+                <a href="{clearFilterUrl}">Clear filter</a>
             </form>
             """;
     }
@@ -183,8 +189,10 @@ internal static class MarketplaceEndpoints
         DateTimeOffset.TryParseExact(value, "yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal, out time);
 
-    private static string OfferRow(FreightOfferDraft offer)
+    private static string OfferRow(FreightOffer publishedOffer)
     {
+        var offer = publishedOffer.Details;
+        var publication = publishedOffer.PublishedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
         var delivery = offer.Delivery.StartsAt is { } start
             ? $"{Utc(start)} to {Utc(offer.Delivery.EndsAt)}"
             : $"By {Utc(offer.Delivery.EndsAt)}";
@@ -195,6 +203,7 @@ internal static class MarketplaceEndpoints
             <li>
                 <h3>{Encode(offer.Origin)} to {Encode(offer.Destination)}</h3>
                 <dl>
+                    <dt>Published</dt><dd><time datetime="{publication}">{Utc(publishedOffer.PublishedAt)}</time></dd>
                     <dt>Pickup</dt><dd>{Utc(offer.Pickup.StartsAt)} to {Utc(offer.Pickup.EndsAt)}</dd>
                     <dt>Delivery</dt><dd>{delivery}</dd>
                     <dt>Compensation</dt><dd>{offer.Compensation.Amount.ToString(CultureInfo.InvariantCulture)} {Encode(offer.Compensation.Currency)}</dd>
