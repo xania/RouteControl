@@ -39,7 +39,10 @@ public sealed partial class SignInTests
         using var confirm = await Get(client, "/invitations/accept", bob + "; " + pending);
         confirm.EnsureSuccessStatusCode();
         var html = await confirm.Content.ReadAsStringAsync();
-        Assert.Contains("Join A1 as shared@example.test", html);
+        var bobProfile = await GetProfile(client, bob);
+        var aliceProfile = await GetProfile(client, alice);
+        Assert.Contains($"Join A1 as shared@example.test (account ID {bobProfile.Id.Value:D})", html);
+        Assert.DoesNotContain(aliceProfile.Id.Value.ToString("D"), html);
         Assert.DoesNotContain("delivery@example.test", html);
         var id = Field(html, "invitation");
         await Expect(InvitationPost(client, $"{path}/{id}/revoke", bob, bobForm), HttpStatusCode.NotFound);
