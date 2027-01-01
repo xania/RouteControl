@@ -15,9 +15,17 @@ internal sealed record DemoGeneration(string DirectoryPath)
     public ImmutableArray<SeedWorkspace> ReadReady()
     {
         SqliteStoragePaths.RejectLinks(Manifest);
-        using var manifest = File.OpenRead(Manifest);
-        var seeds = JsonSerializer.Deserialize<ImmutableArray<SeedWorkspace>>(manifest);
-        if (seeds.IsDefaultOrEmpty || seeds.Any(seed => seed is null || !DemoSnapshot.ValidKey(seed.Key) ||
+        var bytes = File.ReadAllBytes(Manifest);
+        var manifest = JsonSerializer.Deserialize<DemoManifest>(bytes, new JsonSerializerOptions
+        {
+            RespectRequiredConstructorParameters = true,
+            RespectNullableAnnotations = true,
+            UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+            AllowDuplicateProperties = false
+        }) ?? throw new InvalidDataException("Invalid demo generation manifest.");
+        var seeds = manifest.Seeds;
+        if (manifest.Version != 1 || manifest.GenerationId == Guid.Empty || seeds.IsDefaultOrEmpty || seeds.Length < 2 ||
+            seeds.Any(seed => seed is null || !DemoSnapshot.ValidKey(seed.Key) ||
                 seed.WorkspaceId == Guid.Empty || seed.AdministratorId == Guid.Empty) ||
             seeds.Select(seed => seed.Key).Distinct(StringComparer.Ordinal).Count() != seeds.Length ||
             seeds.Select(seed => seed.WorkspaceId).Distinct().Count() != seeds.Length)
@@ -29,9 +37,13 @@ internal sealed record DemoGeneration(string DirectoryPath)
         SqliteStoragePaths.RequireSeparate(Central, market);
         RequireSchema(Central, SqliteUsers.SchemaVersion);
         RequireSchema(market, SqliteFreightOffers.SchemaVersion);
+        var binding = DemoStoreBinding.FromManifest(manifest, bytes);
+        binding.Require(Central, "central");
+        binding.Require(market, "marketplace");
         var storage = new SqliteWorkspaceStorage(Workspaces, Central, market);
         foreach (var seed in seeds)
         {
+            binding.Require(storage.DatabasePath(new(seed.WorkspaceId)), DemoStoreBinding.Workspace(seed.WorkspaceId));
             if (storage.ReadFixtureNote(new(seed.WorkspaceId)) is null)
             {
                 throw new InvalidDataException("A required workspace fixture is missing.");

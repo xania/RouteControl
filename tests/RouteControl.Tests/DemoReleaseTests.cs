@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
@@ -90,12 +92,12 @@ public sealed partial class SignInTests
         Assert.Equal(0L, DemoScalar(second.Published.Central, "SELECT count(*) FROM workspace_invitations"));
         Assert.Equal("keep", File.ReadAllText(outside));
         Assert.Equal("Training dispatch for fictional Alder annex.", DemoNote(second, target));
+        var fresh = DemoInvitations.Create(second, target.Key, origin).Fragment[1..];
         await using var replacement = await Start(demo: second);
         using var replacementClient = replacement.GetTestClient();
         var replacementOffer = Assert.Single(replacement.Services.GetRequiredService<IFreightOfferRepository>().List());
         Assert.Equal("Alder annex", replacementOffer.Details.Origin);
         await Expect(StageInvitation(replacementClient, oldToken), HttpStatusCode.NotFound);
-        var fresh = DemoInvitations.Create(second, target.Key, origin).Fragment[1..];
         using var freshStage = await StageInvitation(replacementClient, fresh);
         Assert.Equal(HttpStatusCode.Redirect, freshStage.StatusCode);
         var signedInAgain = await SignIn(replacementClient, "bob");
@@ -144,6 +146,130 @@ public sealed partial class SignInTests
             Directory.Delete(aliasParent);
         }
         Assert.Equal("keep", File.ReadAllText(sentinel));
+    }
+
+    [Theory]
+    [InlineData("central")]
+    [InlineData("marketplace")]
+    [InlineData("workspace")]
+    [InlineData("manifest")]
+    public void DemoRejectsStoresOrManifestFromAnotherGeneration(string store)
+    {
+        var previous = MarkDemoRoot("previous");
+        var next = MarkDemoRoot("next");
+        BuildDemo(previous, DemoFixture);
+        BuildDemo(next, DemoFixture);
+        var target = previous.Published.ReadReady().Single(seed => seed.Key == "demo-logistics");
+
+        // Old central data has an unexpired invitation even though both
+        // generations have identical fixture IDs and schema versions.
+        DemoInvitations.Create(previous, target.Key, new Uri("https://localhost"));
+        Assert.Equal(1L, DemoScalar(previous.Published.Central, "SELECT count(*) FROM workspace_invitations"));
+        Assert.Equal(0L, DemoScalar(next.Published.Central, "SELECT count(*) FROM workspace_invitations"));
+
+        string StorePath(DemoGeneration generation) => store switch
+        {
+            "central" => generation.Central,
+            "marketplace" => SqliteFreightOffers.DatabasePath(generation.Marketplace),
+            "workspace" => new SqliteWorkspaceStorage(generation.Workspaces, generation.Central,
+                SqliteFreightOffers.DatabasePath(generation.Marketplace)).DatabasePath(new(target.WorkspaceId)),
+            "manifest" => generation.Manifest,
+            _ => throw new ArgumentException("Invalid test store.")
+        };
+
+        File.Copy(StorePath(previous.Published), StorePath(next.Published), overwrite: true);
+        Assert.Throws<InvalidDataException>(() => next.Published.ReadReady());
+        Assert.Throws<InvalidDataException>(() => DemoInvitations.Create(next, target.Key, new Uri("https://localhost")));
+    }
+
+    [Fact]
+    public void DemoRejectsChangedOrIncompleteManifest()
+    {
+        var root = MarkDemoRoot("manifest");
+        BuildDemo(root, DemoFixture);
+        var path = root.Published.Manifest;
+        var original = File.ReadAllBytes(path);
+        var manifest = JsonSerializer.Deserialize<DemoManifest>(original)!;
+        var different = manifest.Seeds[0] with { Key = "different-key" };
+        File.WriteAllBytes(path, JsonSerializer.SerializeToUtf8Bytes(manifest with
+        {
+            Seeds = manifest.Seeds.SetItem(0, different)
+        }));
+        Assert.Throws<InvalidDataException>(() => root.Published.ReadReady());
+
+        File.WriteAllBytes(path, JsonSerializer.SerializeToUtf8Bytes(manifest with
+        {
+            Seeds = manifest.Seeds.RemoveAt(0)
+        }));
+        Assert.Throws<InvalidDataException>(() => root.Published.ReadReady());
+
+        File.WriteAllBytes(path, original);
+        Assert.Equal(manifest.Seeds.Length, root.Published.ReadReady().Length);
+    }
+
+    [Theory]
+    [InlineData(true, false, null, null)]
+    [InlineData(false, true, null, null)]
+    [InlineData(false, false, "true", null)]
+    [InlineData(false, false, null, "true")]
+    [InlineData(false, false, "", null)]
+    public void DemoInvitationDeliveryRejectsEachRestrictedContext(bool inputRedirected, bool outputRedirected,
+        string? ci, string? githubActions) =>
+        Assert.Throws<InvalidOperationException>(() =>
+            DemoInvitations.RequireInteractiveDelivery(inputRedirected, outputRedirected, ci, githubActions));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("CI")]
+    [InlineData("GITHUB_ACTIONS")]
+    public async Task DemoInvitationCliRefusesRedirectedOrCiDeliveryWithoutCreatingInvitation(string? environmentFlag)
+    {
+        var root = MarkDemoRoot("cli");
+        BuildDemo(root, DemoFixture);
+        var central = root.Published.Central;
+        Assert.Equal(0L, DemoScalar(central, "SELECT count(*) FROM workspace_invitations"));
+
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            WorkingDirectory = directory.FullName
+        };
+        start.ArgumentList.Add(typeof(RouteControlApplication).Assembly.Location);
+        start.ArgumentList.Add("--demo-invite");
+        start.ArgumentList.Add("Test");
+        start.ArgumentList.Add(Path.GetDirectoryName(root.Published.DirectoryPath)!);
+        start.ArgumentList.Add("demo-logistics");
+        start.ArgumentList.Add("https://localhost");
+        start.Environment.Remove("CI");
+        start.Environment.Remove("GITHUB_ACTIONS");
+        if (environmentFlag is not null)
+        {
+            start.Environment[environmentFlag] = "true";
+        }
+
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start demo CLI.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
+        var errors = process.StandardError.ReadToEndAsync(timeout.Token);
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+            Assert.Equal(1, process.ExitCode);
+            Assert.Empty(await output);
+            Assert.Equal("Demo command failed. Verify mode, root, snapshot and command arguments.", (await errors).Trim());
+            Assert.Equal(0L, DemoScalar(central, "SELECT count(*) FROM workspace_invitations"));
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
+        }
     }
 
     private DemoRoot MarkDemoRoot(string release)

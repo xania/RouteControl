@@ -5,6 +5,14 @@ namespace RouteControl.Demo;
 
 internal static class DemoInvitations
 {
+    public static void RequireInteractiveDelivery(bool inputRedirected, bool outputRedirected, string? ci, string? githubActions)
+    {
+        if (inputRedirected || outputRedirected || ci is not null || githubActions is not null)
+        {
+            throw new InvalidOperationException("Invitation delivery requires an interactive local admin terminal.");
+        }
+    }
+
     public static Uri Create(DemoRoot root, string seedKey, Uri origin)
     {
         var generation = root.Published;

@@ -118,7 +118,7 @@ dotnet $dll --demo-invite Demo $root demo-logistics https://demo.example.invalid
 dotnet $dll --demo-serve Demo $root --urls http://127.0.0.1:5000
 ```
 
-Build requires a fresh marked root. It stages the files, validates SQLite integrity and foreign keys, and publishes the whole `generation` directory in one rename. Demo startup checks the published generation before serving. Ordinary startup has no reset step. An interrupted build can leave staging files. Use a fresh marked root for a new attempt.
+Build requires a fresh marked root. It stages the files, validates SQLite integrity and foreign keys, and publishes the whole `generation` directory in one rename. Demo startup checks the published generation before serving: each generated database is bound to the same release identity and exact complete manifest digest, and to its own store role. A substituted prior-release store or altered manifest is rejected before startup or invitation generation. Ordinary startup has no reset step. An interrupted build can leave staging files. Use a fresh marked root for a new attempt.
 
 Build before cutover. If generating invitations, do so while the new generation is offline under the same exclusive lifecycle. Quiesce and stop the old app and its writers before starting the verified new generation. Retain the previous worktree and generation until cutover succeeds so the deployment task can resume the previous release if needed. The existing guarded worktree cleanup owns eventual removal.
 

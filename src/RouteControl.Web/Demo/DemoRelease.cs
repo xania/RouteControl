@@ -33,18 +33,25 @@ internal static class DemoRelease
             offers.Add(offer);
         }
 
+        var manifest = new DemoManifest(1, Guid.NewGuid(), data.Seeds);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(manifest);
+        var binding = DemoStoreBinding.FromManifest(manifest, bytes);
+        binding.Stamp(stage.Central, "central");
+        binding.Stamp(market, "marketplace");
         ValidateDatabase(stage.Central);
         ValidateDatabase(market);
         foreach (var workspace in data.Fixtures.Workspaces)
         {
-            using var database = workspaces.Open(new(workspace.Id));
-            ValidateDatabase(database.DataSource);
+            var path = workspaces.DatabasePath(new(workspace.Id));
+            binding.Stamp(path, DemoStoreBinding.Workspace(workspace.Id));
+            ValidateDatabase(path);
         }
 
-        using (var manifest = File.Open(stage.Manifest, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        using (var file = File.Open(stage.Manifest, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
-            JsonSerializer.Serialize(manifest, data.Seeds);
+            file.Write(bytes);
         }
+        stage.ReadReady();
         Directory.Move(stage.DirectoryPath, root.Published.DirectoryPath);
     }
 

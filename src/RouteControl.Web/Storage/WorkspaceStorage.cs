@@ -90,7 +90,7 @@ internal sealed class SqliteWorkspaceStorage(string root, string centralPath, st
         return command.ExecuteScalar() as string;
     }
 
-    private string DatabasePath(WorkspaceId id)
+    internal string DatabasePath(WorkspaceId id)
     {
         var path = Path.Combine(root, id.ToString(), DatabaseName);
         try

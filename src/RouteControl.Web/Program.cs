@@ -21,12 +21,8 @@ if (args.FirstOrDefault() is "--demo-build" or "--demo-invite" or "--demo-serve"
                 }
                 return 0;
             case "--demo-invite" when args.Length == 5:
-                if (Console.IsInputRedirected || Console.IsOutputRedirected ||
-                    Environment.GetEnvironmentVariable("CI") is not null ||
-                    Environment.GetEnvironmentVariable("GITHUB_ACTIONS") is not null)
-                {
-                    throw new InvalidOperationException("Invitation delivery requires an interactive local admin terminal.");
-                }
+                DemoInvitations.RequireInteractiveDelivery(Console.IsInputRedirected, Console.IsOutputRedirected,
+                    Environment.GetEnvironmentVariable("CI"), Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
                 if (!InvitationToken.TryOrigin(args[4], out var origin))
                 {
                     throw new ArgumentException("Specify an HTTPS origin.");
