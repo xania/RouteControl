@@ -66,8 +66,7 @@ public sealed partial class SignInTests
             Assert.Empty(await Workspaces(client, session));
 
             var offerStore = app.Services.GetRequiredService<IFreightOfferRepository>();
-            var offer = Assert.Single(offerStore.List());
-            Assert.Equal("Alder depot", offer.Details.Origin);
+            var offer = Assert.Single(offerStore.List(), offer => offer.Details.Origin == "Alder depot");
             Assert.Equal(target.AdministratorId, offer.Owner.Value);
             offerStore.Add(FreightOffer.Create(new(Guid.NewGuid()), oldProfile.Id, offer.Details));
 
@@ -97,8 +96,9 @@ public sealed partial class SignInTests
         var fresh = DemoInvitations.Create(second, target.Key, origin).Fragment[1..];
         await using var replacement = await Start(demo: second);
         using var replacementClient = replacement.GetTestClient();
-        var replacementOffer = Assert.Single(replacement.Services.GetRequiredService<IFreightOfferRepository>().List());
-        Assert.Equal("Alder annex", replacementOffer.Details.Origin);
+        var replacementOffers = replacement.Services.GetRequiredService<IFreightOfferRepository>().List();
+        Assert.Equal(5, replacementOffers.Count);
+        Assert.Contains(replacementOffers, offer => offer.Details.Origin == "Alder annex");
         await Expect(StageInvitation(replacementClient, oldToken), HttpStatusCode.NotFound);
         using var freshStage = await StageInvitation(replacementClient, fresh);
         Assert.Equal(HttpStatusCode.Redirect, freshStage.StatusCode);

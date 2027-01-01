@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Mvc;
 using ServiceHub.Domain;
 
 namespace ServiceHub.Web;
@@ -14,7 +15,8 @@ internal static class MarketplaceEndpoints
         marketplace.MapPost("", Publish);
     }
 
-    private static IResult Browse(HttpContext context, FreightMarketplace marketplace, IAntiforgery antiforgery)
+    private static IResult Browse(HttpContext context, FreightMarketplace marketplace, IAntiforgery antiforgery,
+        [FromServices] ILocationLookup? lookup = null)
     {
         context.Response.Headers.CacheControl = "no-store";
         if (ServiceHubApplication.CurrentUser(context.User) is not { } user || user.Value == Guid.Empty)
@@ -22,13 +24,34 @@ internal static class MarketplaceEndpoints
             return Results.Forbid();
         }
 
+        var query = context.Request.Query;
+        var search = new MarketplaceSearch(query["place"].ToString(), query["centre"].ToString(),
+            query["radius"].ToString());
+        var (radius, error) = query["place"].Count > 1 || query["centre"].Count > 1 || query["radius"].Count > 1
+            ? (null, "Enter a single value for each search field.")
+            : search.Resolve(lookup);
+        IEnumerable<FreightOffer> matches = [];
+        if (error is null)
+        {
+            var offers = marketplace.List();
+            matches = radius is null ? offers : radius.Match(offers);
+        }
+        var rows = string.Concat(matches.Select(offer => OfferRow(offer.Details)));
+        var listing = error is not null
+            ? $"""<p role="alert">{Encode(error)}</p>"""
+            : rows.Length == 0 ? "<p>No offers found.</p>" : $"<ul>{rows}</ul>";
+
         var tokens = antiforgery.GetAndStoreTokens(context);
         return ServiceHubApplication.Page("Freight marketplace", $"""
             <a href="/dashboard">Dashboard</a>
+            <h2>Published offers</h2>
+            {SearchForm(search, lookup is not null)}
+            {listing}
             <h2>Publish an offer</h2>
             <form method="post" action="/marketplace">
                 <input type="hidden" name="{Encode(tokens.FormFieldName)}" value="{Encode(tokens.RequestToken!)}">
                 <p><label>Origin <input name="origin" required></label></p>
+                <p><label>Pickup latitude, longitude <input name="pickupCoordinates" required></label></p>
                 <p><label>Destination <input name="destination" required></label></p>
                 <p><label>Pickup starts (UTC) <input type="datetime-local" name="pickupStart" required></label></p>
                 <p><label>Pickup ends (UTC) <input type="datetime-local" name="pickupEnd" required></label></p>
@@ -40,9 +63,23 @@ internal static class MarketplaceEndpoints
                 <p><label>Vehicle requirements (optional) <textarea name="vehicleRequirements"></textarea></label></p>
                 <button type="submit">Publish offer</button>
             </form>
-            <h2>Published offers</h2>
-            <ul>{string.Concat(marketplace.List().Select(offer => OfferRow(offer.Details)))}</ul>
             """);
+    }
+
+    private static string SearchForm(MarketplaceSearch search, bool placeLookupAvailable)
+    {
+        var placeField = placeLookupAvailable
+            ? $"""<p><label>Place <input name="place" value="{Encode(search.Place)}" placeholder="Alder depot"></label></p>"""
+            : "";
+        return $"""
+            <form method="get" action="/marketplace">
+                {placeField}
+                <p><label>Search latitude, longitude <input name="centre" value="{Encode(search.Coordinates)}"></label></p>
+                <p><label>Radius (km) <input name="radius" type="number" min="0" step="any" required value="{Encode(search.Distance)}"></label></p>
+                <button type="submit">Search pickups</button>
+                <a href="/marketplace">Clear filter</a>
+            </form>
+            """;
     }
 
     private static async Task<IResult> Publish(HttpContext context, FreightMarketplace marketplace,
@@ -115,11 +152,17 @@ internal static class MarketplaceEndpoints
             return (null, "Enter a valid compensation amount.");
         }
 
+        if (GeographicInput.ParseCoordinates(form["pickupCoordinates"].ToString()) is not { } pickupCoordinates)
+        {
+            return (null, "Enter valid pickup latitude and longitude, separated by a comma.");
+        }
+
         var vehicle = form["vehicleRequirements"].ToString().Trim();
         return (new FreightOfferDraft(form["origin"].ToString().Trim(), form["destination"].ToString().Trim(),
             new(pickupStart, pickupEnd), new(startsAt, deliveryEnd),
             new(amount, form["currency"].ToString().Trim()),
-            new(form["description"].ToString().Trim(), vehicle.Length == 0 ? null : vehicle)), null);
+            new(form["description"].ToString().Trim(), vehicle.Length == 0 ? null : vehicle))
+            { PickupCoordinates = pickupCoordinates }, null);
     }
 
     private static bool ParseExactAmount(string value, out decimal amount)
