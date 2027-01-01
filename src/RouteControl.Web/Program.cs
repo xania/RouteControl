@@ -18,7 +18,9 @@ if (args.FirstOrDefault() is "--demo-build" or "--demo-invite" or "--demo-serve"
             Args = args[0] == "--demo-serve" ? args[3..] : [],
             EnvironmentName = args[1]
         });
-        var root = DemoRoot.Open(args[1], args[2], RouteControlApplication.PublicRoot(demoBuilder.Environment));
+        var ordinaryStorage = RouteControlApplication.OrdinaryStorage(demoBuilder);
+        var root = DemoRoot.Open(args[1], args[2], RouteControlApplication.PublicRoot(demoBuilder.Environment),
+            ordinaryStorage.ProtectedPaths);
         switch (args[0])
         {
             case "--demo-build" when args.Length == 4:

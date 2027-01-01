@@ -24,14 +24,12 @@ public static class RouteControlApplication
         }
         var configuration = builder.Configuration;
         var generation = demo?.Published;
-        var path = generation?.Central ?? Path.GetFullPath(configuration["Storage:Path"] ?? "data/routecontrol.db",
-            builder.Environment.ContentRootPath);
-        var workspaceRoot = generation?.Workspaces ?? Path.GetFullPath(configuration["Storage:WorkspaceRoot"] ?? "data/workspaces",
-            builder.Environment.ContentRootPath);
+        var ordinary = OrdinaryStorage(builder);
+        var path = generation?.Central ?? ordinary.Central;
+        var workspaceRoot = generation?.Workspaces ?? ordinary.Workspaces;
         var webRoot = PublicRoot(builder.Environment);
-        demo?.RequireSeparateFromPublicRoot(webRoot);
-        var marketplaceDirectory = generation?.Marketplace ?? Path.GetFullPath(configuration["Marketplace:Directory"] ?? "data/marketplace",
-            builder.Environment.ContentRootPath);
+        demo?.RequireSeparateFromApplicationStorage(webRoot, ordinary.ProtectedPaths);
+        var marketplaceDirectory = generation?.Marketplace ?? ordinary.Marketplace;
         var marketplacePath = SqliteFreightOffers.DatabasePath(marketplaceDirectory);
         SqliteStoragePaths.RequireSeparate(path, marketplacePath);
         if (SqliteStoragePaths.IsWithin(webRoot, workspaceRoot) || SqliteStoragePaths.IsWithin(workspaceRoot, webRoot) ||
@@ -135,6 +133,21 @@ public static class RouteControlApplication
 
     internal static string PublicRoot(IWebHostEnvironment environment) =>
         environment.WebRootPath ?? Path.Combine(environment.ContentRootPath, "wwwroot");
+
+    internal static ApplicationStorage OrdinaryStorage(WebApplicationBuilder builder)
+    {
+        var contentRoot = builder.Environment.ContentRootPath;
+        var configuration = builder.Configuration;
+        return new(
+            Path.GetFullPath(configuration["Storage:Path"] ?? "data/routecontrol.db", contentRoot),
+            Path.GetFullPath(configuration["Storage:WorkspaceRoot"] ?? "data/workspaces", contentRoot),
+            Path.GetFullPath(configuration["Marketplace:Directory"] ?? "data/marketplace", contentRoot));
+    }
+
+    internal sealed record ApplicationStorage(string Central, string Workspaces, string Marketplace)
+    {
+        public string[] ProtectedPaths => [Workspaces, Marketplace, .. SqliteStoragePaths.DatabaseFiles(Central)];
+    }
 
     internal static IResult Page(string heading, string body) =>
         Results.Content($"""

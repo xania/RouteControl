@@ -95,7 +95,7 @@ internal sealed class DemoRoot
         }
     }
 
-    public static DemoRoot Open(string mode, string path, string publicRoot)
+    public static DemoRoot Open(string mode, string path, string publicRoot, params string[] ordinaryStoragePaths)
     {
         RequireMode(mode);
         if (!Path.IsPathFullyQualified(path) ||
@@ -107,7 +107,7 @@ internal sealed class DemoRoot
         }
 
         var root = new DemoRoot(mode, path);
-        root.RequireSeparateFromPublicRoot(publicRoot);
+        root.RequireSeparateFromApplicationStorage(publicRoot, ordinaryStoragePaths);
         var marker = Path.Combine(path, MarkerName);
         SqliteStoragePaths.RejectLinks(marker);
         for (var ancestor = new DirectoryInfo(path).Parent; ancestor is not null; ancestor = ancestor.Parent)
@@ -124,12 +124,14 @@ internal sealed class DemoRoot
         return root;
     }
 
-    public void RequireSeparateFromPublicRoot(string publicRoot)
+    public void RequireSeparateFromApplicationStorage(string publicRoot, IEnumerable<string> ordinaryStoragePaths)
     {
+        SqliteStoragePaths.RejectLinkedDirectory(path);
         SqliteStoragePaths.RejectLinkedDirectory(publicRoot);
-        if (SqliteStoragePaths.IsWithin(publicRoot, path) || SqliteStoragePaths.IsWithin(path, publicRoot))
+        if (SqliteStoragePaths.OverlapsDirectory(path, publicRoot) ||
+            ordinaryStoragePaths.Any(storagePath => SqliteStoragePaths.OverlapsDirectory(path, storagePath)))
         {
-            throw new IOException("Demo storage must be separate from public files.");
+            throw new IOException("Demo storage must be separate from public files and ordinary application storage.");
         }
     }
 

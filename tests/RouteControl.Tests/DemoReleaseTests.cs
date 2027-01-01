@@ -175,6 +175,63 @@ public sealed partial class SignInTests
         Assert.Equal(Path.Combine(root, DemoRoot.MarkerName), Assert.Single(Directory.GetFileSystemEntries(root)));
     }
 
+    [Fact]
+    public void DemoOverlapDetectsPhysicalAliasesThroughExistingAncestors()
+    {
+        var publicRoot = Path.Combine(directory.FullName, "public");
+        var alias = Path.Combine(directory.FullName, "alias");
+        var demoRoot = Path.Combine(alias, "assets", DemoRoot.DirectoryName);
+
+        // Model a bind mount without requiring elevated mount privileges in CI.
+        string? Identity(string path) => path == publicRoot || path == alias ? "public-directory" : null;
+
+        Assert.True(SqliteStoragePaths.OverlapsDirectory(demoRoot, publicRoot, Identity));
+        Assert.True(SqliteStoragePaths.OverlapsDirectory(publicRoot, demoRoot, Identity));
+        Assert.True(SqliteStoragePaths.OverlapsDirectory(demoRoot, Path.Combine(publicRoot, "assets"), Identity));
+        Assert.False(SqliteStoragePaths.OverlapsDirectory(demoRoot, Path.Combine(publicRoot, "other"), Identity));
+    }
+
+    [Fact]
+    public void LinuxMountOverlapDetectsBindSourceBelowProtectedDirectory()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        string[] mounts =
+        [
+            "1 0 8:1 / / rw - ext4 /dev/example rw",
+            "2 1 8:1 /site/public/assets /release rw - ext4 /dev/example rw"
+        ];
+        const string demoRoot = "/release/routecontrol-demo-data";
+
+        Assert.True(LinuxMountPaths.Overlap(demoRoot, "/site/public", mounts));
+        Assert.True(LinuxMountPaths.Overlap("/site/public", demoRoot, mounts));
+        Assert.False(LinuxMountPaths.Overlap(demoRoot, "/site/private", mounts));
+    }
+
+    [Theory]
+    [InlineData("Storage__WorkspaceRoot", true)]
+    [InlineData("Marketplace__Directory", false)]
+    [InlineData("Storage__Path", false)]
+    public async Task DemoBuildCliRejectsOrdinaryStorageOverlap(string setting, bool useParent)
+    {
+        var root = MarkDemoPath("shared");
+        var existing = Path.Combine(Path.GetDirectoryName(root)!, "existing.db");
+        File.WriteAllText(existing, "ordinary storage");
+        var fixture = Path.Combine(directory.FullName, "snapshot.json");
+        File.WriteAllText(fixture, DemoFixture);
+        var protectedPath = setting == "Storage__Path" ? Path.Combine(root, "central.db")
+            : useParent ? Path.GetDirectoryName(root)! : root;
+
+        await AssertDemoCliRefused(["--demo-build", "Test", root, fixture],
+            storageSetting: new(setting, protectedPath));
+
+        Assert.Equal(Path.Combine(root, DemoRoot.MarkerName), Assert.Single(Directory.GetFileSystemEntries(root)));
+        Assert.Equal("ordinary storage", File.ReadAllText(existing));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -303,7 +360,8 @@ public sealed partial class SignInTests
         Assert.Equal(0L, DemoScalar(central, "SELECT count(*) FROM workspace_invitations"));
     }
 
-    private async Task AssertDemoCliRefused(string[] arguments, string? environmentFlag = null)
+    private async Task AssertDemoCliRefused(string[] arguments, string? environmentFlag = null,
+        KeyValuePair<string, string>? storageSetting = null)
     {
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
         {
@@ -323,6 +381,10 @@ public sealed partial class SignInTests
         if (environmentFlag is not null)
         {
             start.Environment[environmentFlag] = "true";
+        }
+        if (storageSetting is { } setting)
+        {
+            start.Environment[setting.Key] = setting.Value;
         }
 
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start demo CLI.");

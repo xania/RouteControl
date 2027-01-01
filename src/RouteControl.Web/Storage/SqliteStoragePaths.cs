@@ -118,6 +118,29 @@ internal static class SqliteStoragePaths
         }
     }
 
+    internal static bool OverlapsDirectory(string directory, string otherPath) =>
+        OverlapsDirectory(directory, otherPath, ExistingDirectoryIdentity) ||
+        (OperatingSystem.IsLinux() && LinuxMountPaths.Overlap(directory, otherPath,
+            File.ReadLines("/proc/self/mountinfo")));
+
+    internal static bool OverlapsDirectory(string directory, string otherPath, Func<string, string?> identity) =>
+        IsWithin(directory, otherPath) || IsWithin(otherPath, directory) ||
+        ContainsPhysicalPath(directory, otherPath, identity) ||
+        ContainsPhysicalPath(otherPath, directory, identity);
+
+    private static bool ContainsPhysicalPath(string directory, string path, Func<string, string?> identity) =>
+        PhysicalPathKeys(directory, identity).Intersect(
+            PathAndAncestors(path).SelectMany(ancestor => PhysicalPathKeys(ancestor, identity)),
+            StringComparer.OrdinalIgnoreCase).Any();
+
+    private static IEnumerable<string> PathAndAncestors(string path)
+    {
+        for (var ancestor = new DirectoryInfo(path); ancestor is not null; ancestor = ancestor.Parent)
+        {
+            yield return ancestor.FullName;
+        }
+    }
+
     internal static bool HasPhysicalCollision(string profilePath, string marketplacePath, Func<string, string?> identity)
     {
         var profileFiles = DatabaseFiles(profilePath).SelectMany(path => PhysicalPathKeys(path, identity));
@@ -146,7 +169,7 @@ internal static class SqliteStoragePaths
         }
     }
 
-    private static string[] DatabaseFiles(string path) =>
+    internal static string[] DatabaseFiles(string path) =>
         [path, path + "-journal", path + "-wal", path + "-shm"];
 
     private static IEnumerable<string> RequiredDirectories(string path)
