@@ -477,12 +477,13 @@ public sealed class FreightMarketplaceTests : IDisposable
     {
         var oldRoot = Directory.CreateDirectory(Path.Combine(directory.FullName, "RouteControl.Web")).FullName;
         var newRoot = Directory.CreateDirectory(Path.Combine(directory.FullName, "ServiceHub.Web")).FullName;
+        var externalWorkspaceRoot = Path.Combine(directory.FullName, "external-workspaces");
         var identity = new ExternalIdentity("https://example.test", "synthetic-publisher");
         var profile = new ExternalProfile("Synthetic Publisher", "publisher@example.test");
         UserId publisher;
         FreightOffer offer;
         var workspaceId = new WorkspaceId(Guid.NewGuid());
-        await using (var app = ServiceHubApplication.Build(CreateBuilder(null, null, oldRoot)))
+        await using (var app = ServiceHubApplication.Build(CreateBuilder(null, null, oldRoot, externalWorkspaceRoot)))
         {
             publisher = app.Services.GetRequiredService<IExternalSignIns>().GetOrCreate(identity, profile);
             offer = app.Services.GetRequiredService<FreightMarketplace>().Publish(publisher, Draft());
@@ -498,7 +499,7 @@ public sealed class FreightMarketplaceTests : IDisposable
             command.ExecuteNonQuery();
         }
 
-        await using var reopened = ServiceHubApplication.Build(CreateBuilder(null, null, newRoot));
+        await using var reopened = ServiceHubApplication.Build(CreateBuilder(null, null, newRoot, externalWorkspaceRoot));
         Assert.Equal(new UserProfile(publisher, profile.DisplayName, profile.Email),
             reopened.Services.GetRequiredService<IUserProfiles>().Find(publisher));
         var storedOffer = Assert.Single(reopened.Services.GetRequiredService<FreightMarketplace>().List());
@@ -520,19 +521,23 @@ public sealed class FreightMarketplaceTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(newRoot, "data")));
         Assert.True(File.Exists(Path.Combine(oldRoot, "data", "routecontrol.db")));
         Assert.True(File.Exists(Path.Combine(oldRoot, "data", "marketplace", "marketplace.db")));
+        Assert.False(Directory.Exists(externalWorkspaceRoot));
     }
 
     private WebApplicationBuilder CreateBuilder(string? profilePath, string? marketplaceDirectory = "market",
-        string? contentRoot = null)
+        string? contentRoot = null, string? externalWorkspaceRoot = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             ContentRootPath = contentRoot ?? directory.FullName,
             EnvironmentName = "Production"
         });
+        if (externalWorkspaceRoot is not null)
+            builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Storage:WorkspaceRoot"] = externalWorkspaceRoot });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Storage:Path"] = profilePath,
+            ["Storage:WorkspaceRoot"] = null,
             ["Marketplace:Directory"] = marketplaceDirectory,
             ["Authentication:Google:ClientId"] = "",
             ["Authentication:Google:ClientSecret"] = ""
