@@ -1,0 +1,123 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using RouteControl.Storage;
+
+namespace RouteControl.Demo;
+
+internal sealed record DemoGeneration(string DirectoryPath)
+{
+    public string Central => Path.Combine(DirectoryPath, "routecontrol.db");
+    public string Marketplace => Path.Combine(DirectoryPath, "marketplace");
+    public string Workspaces => Path.Combine(DirectoryPath, "workspaces");
+    public string Manifest => Path.Combine(DirectoryPath, "ready.json");
+
+    public ImmutableArray<SeedWorkspace> ReadReady()
+    {
+        SqliteStoragePaths.RejectLinks(Manifest);
+        using var manifest = File.OpenRead(Manifest);
+        var seeds = JsonSerializer.Deserialize<ImmutableArray<SeedWorkspace>>(manifest);
+        if (seeds.IsDefaultOrEmpty || seeds.Any(seed => seed is null || !DemoSnapshot.ValidKey(seed.Key) ||
+                seed.WorkspaceId == Guid.Empty || seed.AdministratorId == Guid.Empty) ||
+            seeds.Select(seed => seed.Key).Distinct(StringComparer.Ordinal).Count() != seeds.Length ||
+            seeds.Select(seed => seed.WorkspaceId).Distinct().Count() != seeds.Length)
+        {
+            throw new InvalidDataException("Invalid demo generation manifest.");
+        }
+
+        var market = SqliteFreightOffers.DatabasePath(Marketplace);
+        SqliteStoragePaths.RequireSeparate(Central, market);
+        RequireSchema(Central, SqliteUsers.SchemaVersion);
+        RequireSchema(market, SqliteFreightOffers.SchemaVersion);
+        var storage = new SqliteWorkspaceStorage(Workspaces, Central, market);
+        foreach (var seed in seeds)
+        {
+            if (storage.ReadFixtureNote(new(seed.WorkspaceId)) is null)
+            {
+                throw new InvalidDataException("A required workspace fixture is missing.");
+            }
+        }
+        return seeds;
+    }
+
+    private static void RequireSchema(string path, long version)
+    {
+        using var database = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false
+        }.ToString());
+        database.Open();
+        using var command = database.CreateCommand();
+        command.CommandText = "PRAGMA user_version";
+        if (!Equals(command.ExecuteScalar(), version))
+        {
+            throw new InvalidDataException("A demo database has an unexpected schema version.");
+        }
+    }
+}
+
+internal sealed class DemoRoot
+{
+    internal const string DirectoryName = "routecontrol-demo-data";
+    internal const string MarkerName = ".disposable";
+    internal const string MarkerContents = "RouteControl disposable demo data v1";
+    private readonly string path;
+
+    private DemoRoot(string mode, string path)
+    {
+        Mode = mode;
+        this.path = path;
+    }
+
+    public string Mode { get; }
+    public DemoGeneration Published => new(Path.Combine(path, "generation"));
+
+    public static DemoRoot Open(string mode, string path)
+    {
+        if (mode is not ("Development" or "Test" or "Demo"))
+        {
+            throw new InvalidOperationException("Demo commands require Development, Test or Demo mode.");
+        }
+
+        if (!Path.IsPathFullyQualified(path) ||
+            !string.Equals(Path.GetFullPath(path), path, StringComparison.Ordinal) ||
+            Path.GetFileName(path) != DirectoryName ||
+            (OperatingSystem.IsWindows() && path.StartsWith(@"\\", StringComparison.Ordinal)))
+        {
+            throw new IOException("Specify the absolute canonical path to a dedicated demo data directory.");
+        }
+
+        var marker = Path.Combine(path, MarkerName);
+        SqliteStoragePaths.RejectLinks(marker);
+        for (var ancestor = new DirectoryInfo(path).Parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (ancestor.Name.Equals(DirectoryName, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new IOException("Demo roots cannot be nested.");
+            }
+        }
+        if (File.ReadAllText(marker).TrimEnd('\r', '\n') != MarkerContents)
+        {
+            throw new IOException("A dedicated disposable demo root marker is required.");
+        }
+        return new(mode, path);
+    }
+
+    public void RequireEmpty()
+    {
+        if (Directory.EnumerateFileSystemEntries(path).Any(entry => Path.GetFileName(entry) != MarkerName))
+        {
+            throw new IOException("Build requires a fresh marked demo root.");
+        }
+    }
+
+    public DemoGeneration CreateStage()
+    {
+        var stage = new DemoGeneration(Path.Combine(path, "staging-" + Guid.NewGuid().ToString("N")));
+        SqliteStoragePaths.RejectLinks(stage.Central);
+        Directory.CreateDirectory(stage.DirectoryPath);
+        return stage;
+    }
+}

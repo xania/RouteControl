@@ -6,6 +6,7 @@ namespace RouteControl.Storage;
 
 internal sealed partial class SqliteUsers(string path) : IUserProfiles, IExternalSignIns
 {
+    internal const int SchemaVersion = 3;
     private readonly string connectionString = new SqliteConnectionStringBuilder
     {
         DataSource = path,
@@ -40,7 +41,7 @@ internal sealed partial class SqliteUsers(string path) : IUserProfiles, IExterna
                 break;
             case 1L:
             case 2L:
-            case 3L:
+            case SchemaVersion:
                 break;
             default:
                 throw new InvalidOperationException("Unsupported RouteControl database version.");
@@ -68,9 +69,9 @@ internal sealed partial class SqliteUsers(string path) : IUserProfiles, IExterna
                 """;
             command.ExecuteNonQuery();
         }
-        if (version < 3)
+        if (version < SchemaVersion)
         {
-            command.CommandText = """
+            command.CommandText = $"""
                 CREATE TABLE workspace_invitations (
                     id TEXT PRIMARY KEY NOT NULL,
                     workspace_id TEXT NOT NULL REFERENCES workspaces(id),
@@ -81,7 +82,7 @@ internal sealed partial class SqliteUsers(string path) : IUserProfiles, IExterna
                     revoked INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE INDEX invitations_by_workspace ON workspace_invitations(workspace_id);
-                PRAGMA user_version = 3;
+                PRAGMA user_version = {SchemaVersion};
                 """;
             command.ExecuteNonQuery();
         }
@@ -90,6 +91,10 @@ internal sealed partial class SqliteUsers(string path) : IUserProfiles, IExterna
 
     public UserId GetOrCreate(ExternalIdentity identity, ExternalProfile profile)
     {
+        if (identity.Issuer == SyntheticIssuer)
+        {
+            throw new ArgumentException("The synthetic fixture issuer cannot be used for external sign-in.", nameof(identity));
+        }
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
         using var insert = connection.CreateCommand();

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Authorization;
 using RouteControl.Authentication;
+using RouteControl.Demo;
 using RouteControl.Domain;
 using RouteControl.Storage;
 
@@ -13,15 +14,22 @@ namespace RouteControl.Web;
 
 public static class RouteControlApplication
 {
-    public static WebApplication Build(WebApplicationBuilder builder)
+    public static WebApplication Build(WebApplicationBuilder builder) => Build(builder, null);
+
+    internal static WebApplication Build(WebApplicationBuilder builder, DemoRoot? demo)
     {
+        if (demo is not null && demo.Mode != builder.Environment.EnvironmentName)
+        {
+            throw new InvalidOperationException("Demo mode must match the web host environment.");
+        }
         var configuration = builder.Configuration;
-        var path = Path.GetFullPath(configuration["Storage:Path"] ?? "data/routecontrol.db",
+        var generation = demo?.Published;
+        var path = generation?.Central ?? Path.GetFullPath(configuration["Storage:Path"] ?? "data/routecontrol.db",
             builder.Environment.ContentRootPath);
-        var workspaceRoot = Path.GetFullPath(configuration["Storage:WorkspaceRoot"] ?? "data/workspaces",
+        var workspaceRoot = generation?.Workspaces ?? Path.GetFullPath(configuration["Storage:WorkspaceRoot"] ?? "data/workspaces",
             builder.Environment.ContentRootPath);
         var webRoot = builder.Environment.WebRootPath ?? Path.Combine(builder.Environment.ContentRootPath, "wwwroot");
-        var marketplaceDirectory = Path.GetFullPath(configuration["Marketplace:Directory"] ?? "data/marketplace",
+        var marketplaceDirectory = generation?.Marketplace ?? Path.GetFullPath(configuration["Marketplace:Directory"] ?? "data/marketplace",
             builder.Environment.ContentRootPath);
         var marketplacePath = SqliteFreightOffers.DatabasePath(marketplaceDirectory);
         SqliteStoragePaths.RequireSeparate(path, marketplacePath);
@@ -31,6 +39,7 @@ public static class RouteControlApplication
         {
             throw new InvalidOperationException("Workspace storage must be separate from public files, the central database and the marketplace.");
         }
+        generation?.ReadReady();
         var users = new SqliteUsers(path);
         users.Initialize();
         builder.Services.AddSingleton<IUserProfiles>(users);
@@ -44,7 +53,15 @@ public static class RouteControlApplication
             builder.Services.AddTransient<IInvitationEmailTransport, PreviewInvitationEmailTransport>();
         }
 
-        builder.Services.AddSingleton<IFreightOfferRepository>(_ => new SqliteFreightOffers(marketplaceDirectory));
+        if (generation is not null)
+        {
+            builder.Services.AddSingleton<IFreightOfferRepository>(new SqliteFreightOffers(marketplaceDirectory));
+            builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        }
+        else
+        {
+            builder.Services.AddSingleton<IFreightOfferRepository>(_ => new SqliteFreightOffers(marketplaceDirectory));
+        }
         builder.Services.AddSingleton<FreightMarketplace>();
 
         var authentication = builder.Services.AddAuthentication(ExternalAuthentication.SessionScheme);

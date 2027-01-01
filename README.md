@@ -105,3 +105,23 @@ NuGet audit remains enabled for all packages and severities. NU1900-NU1904 are
 nonblocking diagnostics locally and in CI; IssuePilot records them as low-priority
 follow-ups. Invalid audit sources (NU1905) and actual restore, build, test, or
 smoke failures still fail verification. Full CI is still mandatory.
+
+## Disposable demo releases
+
+**Every new demo release discards all changes in the old demo databases from active use**, including profiles, memberships, invitations, workspace changes and marketplace data. A returning real account gets a fresh internal profile without workspace membership. Each release uses its own source and schema without incremental migration.
+
+The exclusively claimed deployment task pins a new isolated source worktree to the release commit and allocates a private directory named `routecontrol-demo-data`. Create it with only a file named `.disposable` containing `RouteControl disposable demo data v1`. Keep it outside public or shared storage. Pass its canonical absolute path. Supported modes are `Development`, `Test` and `Demo`. Use an isolated temporary root for tests. These commands assume an already built release DLL.
+
+```powershell
+dotnet $dll --demo-build Demo $root snapshots/demo/v1.json
+dotnet $dll --demo-invite Demo $root demo-logistics https://demo.example.invalid
+dotnet $dll --demo-serve Demo $root --urls http://127.0.0.1:5000
+```
+
+Build requires a fresh marked root. It stages the files, validates SQLite integrity and foreign keys, and publishes the whole `generation` directory in one rename. Demo startup checks the published generation before serving. Ordinary startup has no reset step. An interrupted build can leave staging files. Use a fresh marked root for a new attempt.
+
+Build before cutover. If generating invitations, do so while the new generation is offline under the same exclusive lifecycle. Quiesce and stop the old app and its writers before starting the verified new generation. Retain the previous worktree and generation until cutover succeeds so the deployment task can resume the previous release if needed. The existing guarded worktree cleanup owns eventual removal.
+
+The optional invitation command delivers a bearer URL in an interactive local admin terminal. Keep the URL out of CI, transcripts, logs and source control. Send it privately. The token expires after two days and is single-use. The recipient signs in with a supported account and explicitly accepts to join the existing seeded workspace. A public seed key grants no access. Old tokens fail on the new generation. Demo sessions require sign-in again after an app restart.
+
+See [the version 1 fixture format](snapshots/demo/README.md) for the data contract.
