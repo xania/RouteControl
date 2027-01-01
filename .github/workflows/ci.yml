@@ -26,7 +26,7 @@ jobs:
           try {
             $root = [IO.Directory]::CreateDirectory((Join-Path $temporary.FullName 'routecontrol-demo-data'))
             [IO.File]::WriteAllText((Join-Path $root.FullName '.disposable'), 'RouteControl disposable demo data v1')
-            dotnet src/RouteControl.Web/bin/Release/net10.0/RouteControl.Web.dll --demo-build Test $root.FullName snapshots/demo/v1.json
+            dotnet src/ServiceHub.Web/bin/Release/net10.0/ServiceHub.Web.dll --demo-build Test $root.FullName snapshots/demo/v1.json
             if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $root.FullName 'generation/ready.json') -PathType Leaf)) {
               throw 'The release CLI did not publish a demo generation.'
             }

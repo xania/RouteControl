@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
@@ -146,6 +147,36 @@ public sealed partial class SignInTests
             Assert.Throws<IOException>(() => DemoRoot.Open("Test", Path.Combine(aliasParent, DemoRoot.DirectoryName), DemoPublicRoot));
             Directory.Delete(aliasParent);
         }
+        Assert.Equal("keep", File.ReadAllText(sentinel));
+    }
+
+    [Fact]
+    public void DemoRejectsRootsWithinRenamedProjectsLegacyDefaultStorage()
+    {
+        var legacy = Directory.CreateDirectory(Path.Combine(directory.FullName, "RouteControl.Web", "data"));
+        var newRoot = Directory.CreateDirectory(Path.Combine(directory.FullName, "ServiceHub.Web"));
+        var workspaceRoot = Directory.CreateDirectory(Path.Combine(legacy.FullName, "workspaces"));
+        var demoPath = Directory.CreateDirectory(Path.Combine(workspaceRoot.FullName, DemoRoot.DirectoryName));
+        File.WriteAllText(Path.Combine(demoPath.FullName, DemoRoot.MarkerName), DemoRoot.MarkerContents);
+        var sentinel = Path.Combine(workspaceRoot.FullName, "existing.txt");
+        File.WriteAllText(sentinel, "keep");
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ContentRootPath = newRoot.FullName,
+            EnvironmentName = "Test",
+            Args = []
+        });
+        builder.Configuration["Storage:Path"] = null;
+        builder.Configuration["Storage:WorkspaceRoot"] = null;
+        builder.Configuration["Marketplace:Directory"] = null;
+
+        var ordinary = ServiceHubApplication.OrdinaryStorage(builder);
+        Assert.Equal(Path.Combine(legacy.FullName, "routecontrol.db"), ordinary.Central);
+        Assert.Equal(workspaceRoot.FullName, ordinary.Workspaces);
+        Assert.Equal(Path.Combine(legacy.FullName, "marketplace"), ordinary.Marketplace);
+        Assert.Throws<IOException>(() => DemoRoot.Open("Test", demoPath.FullName,
+            ServiceHubApplication.PublicRoot(builder.Environment), ordinary.ProtectedPaths));
+        Assert.False(Directory.Exists(Path.Combine(demoPath.FullName, "generation")));
         Assert.Equal("keep", File.ReadAllText(sentinel));
     }
 
