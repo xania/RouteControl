@@ -79,6 +79,19 @@ and membership metadata separately. Removing a workspace directory takes that
 workspace's data offline and leaves its registry and membership intact. These
 operations are operator-managed and have no HTTP endpoints.
 
+## Workspace invitations
+
+Workspace administrators can create and revoke invitations from the dashboard.
+For local testing, set the environment to Development and set
+`Invitations__Origin=https://localhost:7043` to match the app's HTTPS URL. The
+development transport displays a delivery preview for the supplied address so
+you can copy the link into a separate browser session. It sends no email.
+A production transport has not been configured.
+
+Invitation links expire after 48 hours and should be handled like passwords.
+The recipient signs in with their own account and confirms acceptance before
+receiving member access to the named workspace.
+
 ## Verification
 
     pwsh -NoProfile -File ./verify.ps1

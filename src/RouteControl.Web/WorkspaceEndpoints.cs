@@ -32,11 +32,13 @@ internal static class WorkspaceEndpoints
                 {token}<button type="submit">Switch to {encoder.Encode(workspace.Name)}</button> ({workspace.Role})
                 </form></li>
                 """);
+        var invitationLinks = memberships.Where(workspace => workspace.Role == "administrator").Select(workspace =>
+            $"""<li><a href="/workspaces/{workspace.Id}/invitations">Manage invitations for {encoder.Encode(workspace.Name)}</a></li>""");
         var list = memberships.Count == 0 ? "" : $"<ul>{string.Concat(options)}</ul>";
         return $"""
             <h2>Workspaces</h2>
             <p>Current workspace: {selection}</p>
-            {list}
+            {list}<ul>{string.Concat(invitationLinks)}</ul>
             <form action="/workspaces" method="post">
                 {token}
                 <label for="workspace-name">Workspace name</label>
