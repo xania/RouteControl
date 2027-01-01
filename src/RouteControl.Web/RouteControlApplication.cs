@@ -75,6 +75,7 @@ public static class RouteControlApplication
             : Results.StatusCode(StatusCodes.Status503ServiceUnavailable)).AllowAnonymous();
         app.MapGet("/dashboard", Dashboard).RequireAuthorization();
         app.MapGet("/profile", Profile).RequireAuthorization();
+        MarketplaceEndpoints.Map(app);
         WorkspaceEndpoints.Map(app);
         InvitationEndpoints.Map(app);
         return app;
@@ -96,6 +97,7 @@ public static class RouteControlApplication
         return Page("RouteControl dashboard", $"""
             <h2>Your profile</h2>
             <dl><dt>Name</dt><dd>{name}</dd><dt>Email</dt><dd>{email}</dd></dl>
+            <p><a href="/marketplace">Freight marketplace</a></p>
             {workspaces}
             """);
     }
