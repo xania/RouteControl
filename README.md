@@ -156,8 +156,14 @@ the full CI run if its revision is still main. A superseded run skips release.
 
 For rollback, remove the enable variable and wait for active or queued releases
 to finish or cancel them, then confirm any server-side deployment has finished.
-Revert the faulty changes on main and let normal verification produce a
-forward release. If an immediate rollback is approved, an authorized operator
+Revert the faulty changes on main while deployment remains disabled. Let full
+CI verify and package the revert revision. Confirm it is still the exact tip
+of main and all required checks are green. When the owner approves deployment
+of that revert, re-enable the existing test deployment variable and rerun the
+full verified CI workflow for that exact main revision; a run completed while
+the variable was disabled does not itself deploy. Check HTTPS health returns
+the expected revert SHA and confirm persistent stores and OAuth settings
+remain intact. If an immediate rollback is approved, an authorized operator
 can instead deploy a retained known-good verified ZIP to the same app using
 `scripts/Deploy-ServiceHub.ps1` with its original revision and confirm that
 revision at `/health`. Retain known-good CI artifacts for the site's recovery
