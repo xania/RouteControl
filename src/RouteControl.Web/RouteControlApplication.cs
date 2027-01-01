@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Antiforgery;
@@ -68,8 +69,8 @@ public static class RouteControlApplication
         app.MapGet("/login", () => googleEnabled
             ? Page("Sign in", """<a href="/login/google">Sign in with Google</a>""")
             : Page("Sign in", "<p>Google sign-in is not configured.</p>")).AllowAnonymous();
-        app.MapGet("/login/google", (HttpContext context) => googleEnabled
-            ? Results.Challenge(new AuthenticationProperties { RedirectUri = InvitationEndpoints.SignInDestination(context) },
+        app.MapGet("/login/google", (HttpContext context, SqliteUsers signInUsers, IDataProtectionProvider protection) => googleEnabled
+            ? Results.Challenge(new AuthenticationProperties { RedirectUri = InvitationEndpoints.SignInDestination(context, signInUsers, protection) },
                 [GoogleDefaults.AuthenticationScheme])
             : Results.StatusCode(StatusCodes.Status503ServiceUnavailable)).AllowAnonymous();
         app.MapGet("/dashboard", Dashboard).RequireAuthorization();

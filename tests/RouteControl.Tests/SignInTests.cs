@@ -119,7 +119,7 @@ public sealed partial class SignInTests : IDisposable
         return app;
     }
 
-    private static async Task<string> SignIn(HttpClient client, string code, string? pendingInvitation = null)
+    private static async Task<string> SignIn(HttpClient client, string code, string? pendingInvitation = null, bool stalePendingInvitation = false)
     {
         using var challenge = await Get(client, "/login/google", pendingInvitation ?? "");
         Assert.Equal(HttpStatusCode.Redirect, challenge.StatusCode);
@@ -128,11 +128,17 @@ public sealed partial class SignInTests : IDisposable
         var query = QueryHelpers.ParseQuery(destination.Query);
         Assert.Equal("S256", query["code_challenge_method"].ToString());
         var state = Uri.EscapeDataString(query["state"].ToString());
-        var correlation = challenge.Headers.GetValues("Set-Cookie").Single().Split(';')[0];
+        var cookies = challenge.Headers.GetValues("Set-Cookie").ToArray();
+        var correlation = cookies.Single(cookie => cookie.StartsWith(".AspNetCore.Correlation.", StringComparison.Ordinal)).Split(';')[0];
+        if (stalePendingInvitation)
+        {
+            Assert.Contains(cookies, cookie => cookie.StartsWith("__Host-RouteControlInvitation=;", StringComparison.Ordinal) &&
+                cookie.Contains("expires=", StringComparison.OrdinalIgnoreCase));
+        }
 
         using var callback = await Get(client, $"/signin-google?code={code}&state={state}", correlation);
         Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
-        Assert.Equal(pendingInvitation is null ? "/dashboard" : "/invitations/accept", callback.Headers.Location!.OriginalString);
+        Assert.Equal(pendingInvitation is null || stalePendingInvitation ? "/dashboard" : "/invitations/accept", callback.Headers.Location!.OriginalString);
         return callback.Headers.GetValues("Set-Cookie")
             .Single(cookie => cookie.StartsWith(".AspNetCore.Cookies=", StringComparison.Ordinal))
             .Split(';')[0];

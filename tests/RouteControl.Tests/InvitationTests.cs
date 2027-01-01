@@ -111,6 +111,51 @@ public sealed partial class SignInTests
         Assert.Empty(await Workspaces(client, bob));
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task StalePendingInvitationDoesNotTrapSignIn(bool revoke, bool invalidateBeforeSignIn)
+    {
+        await using var app = await Start(invitations: true);
+        using var client = app.GetTestClient();
+        var alice = await SignIn(client, "alice");
+        var adminForm = await FormCredentials(client, alice);
+        await Expect(Post(client, "/workspaces", alice, adminForm, "A1"), HttpStatusCode.Redirect);
+        var workspace = Assert.Single(await Workspaces(client, alice));
+        var path = $"/workspaces/{workspace.Id}/invitations";
+        var token = await Issue(client, path, alice, adminForm);
+        using var staged = await StageInvitation(client, token);
+        var pending = Cookie(staged);
+        using var confirmation = await Get(client, "/invitations/accept", alice + "; " + pending);
+        confirmation.EnsureSuccessStatusCode();
+        var id = Field(await confirmation.Content.ReadAsStringAsync(), "invitation");
+
+        async Task Invalidate()
+        {
+            if (revoke)
+                await Expect(InvitationPost(client, $"{path}/{id}/revoke", alice, adminForm), HttpStatusCode.Redirect);
+            else
+                ExecuteCentral("UPDATE workspace_invitations SET expires_at = 0 WHERE id = $id", ("$id", id));
+        }
+
+        if (invalidateBeforeSignIn)
+            await Invalidate();
+        var bob = await SignIn(client, "bob", pending, stalePendingInvitation: invalidateBeforeSignIn);
+        if (!invalidateBeforeSignIn)
+            await Invalidate();
+
+        using var recovered = await Get(client, "/invitations/accept", bob + "; " + pending);
+        Assert.Equal(HttpStatusCode.Redirect, recovered.StatusCode);
+        Assert.Equal("/dashboard", recovered.Headers.Location!.OriginalString);
+        Assert.Contains(recovered.Headers.GetValues("Set-Cookie"), cookie =>
+            cookie.StartsWith("__Host-RouteControlInvitation=;", StringComparison.Ordinal) &&
+            cookie.Contains("expires=", StringComparison.OrdinalIgnoreCase));
+        await Expect(Get(client, "/dashboard", bob), HttpStatusCode.OK);
+        Assert.Empty(await Workspaces(client, bob));
+    }
+
     private static async Task<string> Issue(HttpClient client, string path, string session,
         (string Cookie, string Token) form)
     {

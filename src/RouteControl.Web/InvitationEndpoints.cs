@@ -28,8 +28,25 @@ internal static class InvitationEndpoints
         app.MapPost(AcceptPath, Accept).RequireAuthorization();
     }
 
-    public static string SignInDestination(HttpContext context) =>
-        context.Request.Cookies.ContainsKey(CookieName) ? AcceptPath : "/dashboard";
+    public static string SignInDestination(HttpContext context, SqliteUsers users,
+        IDataProtectionProvider protection)
+    {
+        if (PendingHash(context, protection) is { } hash && users.FindInvitation(hash, Now()) is not null)
+        {
+            return AcceptPath;
+        }
+
+        ClearPendingCookie(context);
+        return "/dashboard";
+    }
+
+    private static void ClearPendingCookie(HttpContext context)
+    {
+        if (context.Request.Cookies.ContainsKey(CookieName))
+        {
+            context.Response.Cookies.Delete(CookieName, PendingCookie());
+        }
+    }
 
     private static IResult List(string id, HttpContext context, SqliteUsers users, IAntiforgery antiforgery)
     {
@@ -180,7 +197,11 @@ internal static class InvitationEndpoints
         ProtectResponse(context);
         if (PendingHash(context, protection) is not { } hash || users.FindInvitation(hash, Now()) is not { } target)
         {
-            return Results.NotFound();
+            var hadPendingCookie = context.Request.Cookies.ContainsKey(CookieName);
+            ClearPendingCookie(context);
+            return hadPendingCookie && RouteControlApplication.CurrentUser(context.User) is not null
+                ? Results.Redirect("/dashboard")
+                : Results.NotFound();
         }
 
         if (RouteControlApplication.CurrentUser(context.User) is not { } user)
