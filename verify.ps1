@@ -149,7 +149,7 @@ $smokeMarker = Join-Path $smokeDirectory.FullName '.servicehub-smoke-artifact'
 [IO.File]::WriteAllText($smokeMarker, ('Retained smoke artifact v1. Not a deletion authorization. Head=' + $Head))
 $launch = @{
     FilePath = (Get-Command dotnet).Source
-    ArgumentList = @('"' + $dll + '"', '--urls', $baseUrl,
+    ArgumentList = @(('"' + $dll + '"'), '--urls', $baseUrl,
         '--environment', 'Production', '--contentRoot', ('"' + $smokeDirectory.FullName + '"'),
         '--Storage:Path=data/smoke.db',
         '--Authentication:Google:ClientId=', '--Authentication:Google:ClientSecret=')
