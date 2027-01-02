@@ -86,13 +86,13 @@ $applicationName = $web.BaseName -replace '\.Web$',''
 $testLocation = $testProjects[0].FullName.Substring([IO.Path]::GetFullPath($CandidateRoot).TrimEnd('\','/').Length + 1).Replace('\','/')
 $auditErrors = 'NU1905'
 $restoreArguments = @(
-    'restore', $tests, '--force-evaluate',
+    'restore', $tests, '--force-evaluate', '-m:1', '-nodeReuse:false',
     '-p:NuGetAudit=true', '-p:NuGetAuditMode=all', '-p:NuGetAuditLevel=low',
     '-p:TreatWarningsAsErrors=false', '-p:NoWarn=',
     "-p:WarningsAsErrors=$auditErrors"
 )
 $restoreWarnings = @(Invoke-VerificationDotNet $restoreArguments (!$structured) $CandidateRoot)
-$testArguments = @('test', $tests, '--configuration', 'Release', '--no-restore', '-p:TreatWarningsAsErrors=false')
+$testArguments = @('test', $tests, '--configuration', 'Release', '--no-restore', '-m:1', '-nodeReuse:false', '-p:TreatWarningsAsErrors=false')
 $capabilityWarnings = @()
 # MXC can forbid creating hard links even between ordinary disposable temp files.
 # Probe the capability independently of production code and test results. Never
