@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using ServiceHub.Forms;
 using ServiceHub.Storage;
 
 namespace ServiceHub.Demo;
@@ -9,6 +10,7 @@ internal sealed record DemoGeneration(string DirectoryPath, string RootPath)
 {
     public string Central => Path.Combine(DirectoryPath, "routecontrol.db");
     public string Marketplace => Path.Combine(DirectoryPath, "marketplace");
+    public string Forms => FormsModule.DatabasePath(Path.Combine(DirectoryPath, "forms"));
     public string Workspaces => Path.Combine(DirectoryPath, "workspaces");
     public string Manifest => Path.Combine(DirectoryPath, "ready.json");
 
@@ -42,6 +44,8 @@ internal sealed record DemoGeneration(string DirectoryPath, string RootPath)
         SqliteUsers.RequireFixtureRegistry(Central, seeds.Select(seed =>
             new SeedMembership(new(seed.AdministratorId), new(seed.WorkspaceId), "administrator")));
         binding.Require(market, "marketplace");
+        binding.Require(Forms, "forms");
+        FormsModule.RequireSchema(Forms);
         var storage = new SqliteWorkspaceStorage(Workspaces, Central, market);
         foreach (var seed in seeds)
         {

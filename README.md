@@ -29,6 +29,8 @@ client secret through a private environment or secret manager.
 | `Storage__Path` | Optional central SQLite file path. Defaults to `data/routecontrol.db` under the application content root. |
 | `Storage__WorkspaceRoot` | Optional workspace storage root. Defaults to `data/workspaces` under the application content root. |
 | `Marketplace__Directory` | Optional directory for the global `marketplace.db` file. Defaults to `data/marketplace` under the application content root. |
+| `Forms__Directory` | Optional private directory for `forms.db`. Defaults to `data/forms` under the application content root. |
+| `Forms__CatalogAdministrators` | Comma-separated internal profile GUIDs allowed to manage the Forms catalog. An empty setting grants nobody catalog access. |
 
 The default central database filename `routecontrol.db` is retained for compatibility.
 If the `ServiceHub.Web` content root has a sibling `RouteControl.Web/data`
@@ -121,6 +123,28 @@ Invitation links expire after 48 hours and should be handled like passwords.
 The recipient signs in with their own account and confirms acceptance before
 receiving member access to the named workspace.
 
+## Forms
+
+Open **Forms** from the dashboard to search published templates, save a private
+form, or reopen a saved form. **Generate and download saved PDF** renders the
+last saved values using the version recorded when the form was created.
+PDFs are returned directly to the owner and are not kept on disk.
+
+Catalog administrators publish and update sample templates at `/forms/admin`.
+The administrator setting uses the internal ID available at `/profile`. Shared
+workspace administrators have no catalog access by default. Disabling a template
+prevents new instances while owners retain access to forms they already saved.
+The sample input accepts up to 64 printable ASCII characters per field.
+
+The Forms database belongs on application-controlled storage outside the public
+root, shared workspace storage, and the marketplace directory. Back it up
+along with the central profile database so that owner IDs remain valid. Forms
+receives authenticated identity, personal workspace binding and catalog
+permissions through `IFormsAccess`. ServiceHub uses the verified internal
+profile ID as the Forms personal workspace key. Another host can supply its own
+binding, initialize a dedicated database, and compose the same UI and endpoints
+with `AddForms` and `MapForms`.
+
 ## Translator onboarding
 
 Signed-in users can submit an application from the dashboard with directional
@@ -167,9 +191,9 @@ smoke failures still fail verification. Full CI is still mandatory.
 
 ## Disposable demo releases
 
-**Every new demo release discards all changes in the old demo databases from active use**, including profiles, memberships, invitations, workspace changes and marketplace data. A returning real account gets a fresh internal profile without workspace membership. Each release uses its own source and schema without incremental migration.
+**Every new demo release discards all changes in the old demo databases from active use**, including profiles, memberships, invitations, workspace changes, marketplace data, and saved forms. A returning real account gets a fresh internal profile without workspace membership. Each release uses its own source and schema without incremental migration.
 
-The exclusively claimed deployment task pins a new isolated source worktree to the release commit and allocates a private directory named `routecontrol-demo-data`. Create it with only a file named `.disposable` containing `RouteControl disposable demo data v1`. Keep it separate from the web root and the ordinary storage locations resolved from `Storage:Path`, `Storage:WorkspaceRoot` and `Marketplace:Directory`. On Linux no mount boundary may exist below the disposable root, including a bind-mounted generation from any earlier release. The root itself may reside on a mount. Pass its canonical absolute path. Supported modes are `Development`, `Test` and `Demo`. Use an isolated temporary root for tests. These commands assume an already built release DLL.
+The exclusively claimed deployment task pins a new isolated source worktree to the release commit and allocates a private directory named `routecontrol-demo-data`. Create it with only a file named `.disposable` containing `RouteControl disposable demo data v1`. Keep it separate from the web root and the ordinary storage locations resolved from `Storage:Path`, `Storage:WorkspaceRoot`, `Marketplace:Directory` and `Forms:Directory`. On Linux no mount boundary may exist below the disposable root, including a bind-mounted generation from any earlier release. The root itself may reside on a mount. Pass its canonical absolute path. Supported modes are `Development`, `Test` and `Demo`. Use an isolated temporary root for tests. These commands assume an already built release DLL.
 
 ```powershell
 dotnet $dll --demo-build Demo $root snapshots/demo/v1.json

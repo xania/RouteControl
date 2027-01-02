@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using ServiceHub.Forms;
 using ServiceHub.Storage;
 
 namespace ServiceHub.Demo;
@@ -32,14 +33,19 @@ internal static class DemoRelease
         {
             offers.Add(offer);
         }
+        FormsModule.Initialize(stage.Forms);
+        if (data.Fixtures.FormsTemplate is { } template)
+            FormsModule.SeedSample(stage.Forms, template);
 
         var manifest = new DemoManifest(1, Guid.NewGuid(), data.Seeds);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(manifest);
         var binding = DemoStoreBinding.FromManifest(manifest, bytes);
         binding.Stamp(stage.Central, "central");
         binding.Stamp(market, "marketplace");
+        binding.Stamp(stage.Forms, "forms");
         ValidateDatabase(stage.Central);
         ValidateDatabase(market);
+        ValidateDatabase(stage.Forms);
         foreach (var workspace in data.Fixtures.Workspaces)
         {
             var path = workspaces.DatabasePath(new(workspace.Id));

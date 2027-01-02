@@ -46,6 +46,8 @@ public sealed partial class SignInTests
         Assert.Equal("Training dispatch for fictional Alder depot.", DemoNote(first, target));
         Assert.Equal("Training dispatch for fictional Fern depot.", DemoNote(first, other));
         Assert.Equal(0L, DemoScalar(firstCentral, "SELECT count(*) FROM sqlite_schema WHERE name = 'demo_note'"));
+        Assert.Equal("Sample depot record", DemoScalar(first.Published.Forms, "SELECT title FROM templates"));
+        Assert.Equal(0L, DemoScalar(first.Published.Forms, "SELECT count(*) FROM instances"));
 
         UserProfile oldProfile;
         await using (var app = await Start(demo: first))
@@ -62,6 +64,9 @@ public sealed partial class SignInTests
             using var guest = await Get(client, "/invitations/accept", pending);
             Assert.Equal("/login", guest.Headers.Location!.OriginalString);
             var session = await SignIn(client, "bob", pending);
+            using var catalog = await Get(client, "/forms?q=training", session);
+            catalog.EnsureSuccessStatusCode();
+            Assert.Contains("Sample depot record", await catalog.Content.ReadAsStringAsync());
             oldProfile = await GetProfile(client, session);
             Assert.Empty(await Workspaces(client, session));
 
