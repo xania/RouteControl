@@ -142,7 +142,7 @@ $smokeDirectory = [IO.Directory]::CreateTempSubdirectory('servicehub-smoke-')
 # This root is an isolated artifact, not a cleanup authorization. It contains
 # only disposable smoke state. A trusted lifecycle owner may later reclaim it.
 $smokeArtifactId = $smokeDirectory.Name
-if ($smokeArtifactId -cnotmatch '\Aservicehub-smoke-[A-Za-z0-9]+\z') {
+if ($smokeArtifactId -cnotmatch '\Aservicehub-smoke-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)?\z') {
     throw 'Unexpected disposable smoke artifact identity.'
 }
 $smokeMarker = Join-Path $smokeDirectory.FullName '.servicehub-smoke-artifact'

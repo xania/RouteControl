@@ -91,6 +91,9 @@ try {
         $Head = '0123456789012345678901234567890123456789'
         try { . $smokeTest } catch { $caught = $_ }
         if ($fail -ne [bool]$caught -or ($fail -and $caught.Exception.Message -cne 'Unexpected health response.')) {
+            if ($caught -and $caught.Exception.Message -ceq 'Unexpected disposable smoke artifact identity.') {
+                throw 'Smoke artifact generated name was rejected.'
+            }
             throw 'Real smoke assertion failure must propagate despite artifact retention.'
         }
         $artifact = $smokeFixture.roots[$smokeFixture.roots.Count - 1]
