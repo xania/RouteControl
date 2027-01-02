@@ -40,12 +40,15 @@ public static class AssignmentModule
         routes.MapPost("/{assignmentId:guid}/withdraw", AssignmentPages.Withdraw);
 
         var api = routes.MapGroup("/api");
+        ProviderEndpoints.Map(routes, api);
         api.MapGet("/owned", (Guid workspaceId, AssignmentOperations operations) =>
             operations.ListOwned(workspaceId) is { } owned ? Results.Ok(owned) : Results.NotFound());
         api.MapGet("/catalog", (Guid workspaceId, AssignmentOperations operations) =>
             operations.Discover(workspaceId) is { } catalog ? Results.Ok(catalog) : Results.NotFound());
         api.MapPost("/drafts", (Guid workspaceId, CreateAssignmentDraft draft, AssignmentOperations operations) =>
-            Respond(operations.CreateDraft(workspaceId, draft), StatusCodes.Status201Created));
+            draft.SourceReference is not null || draft.AttachmentReference is not null
+                ? Results.BadRequest()
+                : Respond(operations.CreateDraft(workspaceId, draft), StatusCodes.Status201Created));
         api.MapPost("/{assignmentId:guid}/publish", async (Guid workspaceId, Guid assignmentId,
             DiscoverySummary summary, AssignmentOperations operations, IAssignmentPublisher publisher) =>
         {

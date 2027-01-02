@@ -20,7 +20,7 @@ public sealed class AssignmentTypes
     internal bool Contains(Guid id) => types.ContainsKey(id);
 }
 
-public sealed class AssignmentOperations
+public sealed partial class AssignmentOperations
 {
     private readonly AssignmentStore store;
     private readonly AssignmentTypes types;
@@ -61,7 +61,17 @@ public sealed class AssignmentOperations
         if (!ValidText(summary.Title, 120) || !ValidText(summary.Summary, 500))
             return new(AssignmentOutcome.Invalid);
 
-        return store.Publish(workspaceId, owner, assignmentId, summary);
+        using var publication = store.BeginPublication();
+        var result = publication.Publish(workspaceId, owner, assignmentId, summary);
+        if (result.Published is { } published)
+        {
+            var recipients = publication.Subscribers(published.AssignmentTypeId)
+                .Where(provider => provider != owner && Eligible(provider, workspaceId, published.AssignmentTypeId))
+                .ToArray();
+            publication.AddNotices(assignmentId, recipients);
+        }
+        publication.Commit();
+        return result;
     }
 
     public AssignmentResult Withdraw(Guid workspaceId, Guid assignmentId) =>
@@ -81,7 +91,7 @@ public sealed class AssignmentOperations
             .Where(type => providers.IsEligible(user, workspaceId, type.AssignmentTypeId))
             .Select(type => type.AssignmentTypeId)
             .ToHashSet();
-        return store.ListPublished(workspaceId)
+        return store.ListPublished(workspaceId, user)
             .Where(listing => eligibleTypes.Contains(listing.AssignmentTypeId)).ToArray();
     }
 
