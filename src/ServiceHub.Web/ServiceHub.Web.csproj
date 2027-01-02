@@ -14,6 +14,7 @@
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.12" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../ServiceHub.Forms/ServiceHub.Forms.csproj" />
     <InternalsVisibleTo Include="ServiceHub.Tests" />
   </ItemGroup>
 </Project>
