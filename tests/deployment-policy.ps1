@@ -53,7 +53,7 @@ try {
             SCM_DO_BUILD_DURING_DEPLOYMENT = 'false'
         }
         $state = @{
-            settings = $settings.Clone(); writes = 0; calls = 0; failSet = $false
+            settings = $settings.Clone(); writes = 0; calls = 0; failSet = $false; leakResponse = $false
             hostname = 'fixture.azurewebsites.net'; reserved = $false; httpsOnly = $true
         }
         $resourceId = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/fixture/providers/Microsoft.Web/sites/fixture'
@@ -65,13 +65,21 @@ try {
             if ($args[0] -ceq 'webapp' -and $args[1] -ceq 'show') {
                 if ($resourceId -cnotin $args) { throw 'Wrong app resource.' }
                 @{hostname=$state.hostname;reserved=$state.reserved;httpsOnly=$state.httpsOnly} | ConvertTo-Json -Compress
-            } elseif ($command -ceq 'webapp config appsettings list') {
-                foreach ($expected in '11111111-1111-1111-1111-111111111111','fixture','--subscription','--resource-group','--name','--query') {
-                    if ($expected -cnotin $args) { throw 'Settings read not scoped.' }
-                }
+            } elseif ($args[0] -ceq 'rest') {
                 $query = $args[([array]::IndexOf($args,'--query'))+1]
-                if ($query -match 'Authentication|Google|secret' -or $query -notmatch 'Storage__WorkspaceRoot') { throw 'Read exceeded settings scope.' }
-                @($state.settings.GetEnumerator() | ForEach-Object { @{name=$_.Key;value=$_.Value} }) | ConvertTo-Json -Compress
+                $endpoint = "https://management.azure.com${resourceId}/config/appsettings/list?api-version=2024-11-01"
+                if (($args -join ' ') -cne "rest --method post --url $endpoint --query $query --output json --only-show-errors") {
+                    throw 'Settings read must use only the exact approved appsettings endpoint, never a slot or arbitrary URI.'
+                }
+                $expectedQuery = '{ names: keys(properties), values: properties.{ Storage__Path: Storage__Path, Storage__WorkspaceRoot: Storage__WorkspaceRoot, Marketplace__Directory: Marketplace__Directory, WEBSITE_RUN_FROM_PACKAGE: WEBSITE_RUN_FROM_PACKAGE, SCM_DO_BUILD_DURING_DEPLOYMENT: SCM_DO_BUILD_DURING_DEPLOYMENT } }'
+                if ($query -cne $expectedQuery) { throw 'Read exceeded the approved settings value projection.' }
+                $names = @($state.settings.Keys) + 'Authentication__Google__ClientId' + 'Authentication__Google__ClientSecret'
+                $values = @{}
+                foreach ($settingName in @($settings.Keys) + 'Storage__WorkspaceRoot') {
+                    $values[$settingName] = if (@($state.settings.Keys) -ccontains $settingName) { $state.settings[$settingName] } else { $null }
+                }
+                if ($state.leakResponse) { $values['Authentication__Google__ClientSecret'] = 'fixture-secret-never-log' }
+                @{names=$names;values=$values} | ConvertTo-Json -Compress -Depth 4
             } elseif ($command -ceq 'webapp config appsettings set') {
                 $state.writes++
                 if ($resourceId -cnotin $args -or ($args -join ' ') -cne "webapp config appsettings set --ids $resourceId --settings Storage__WorkspaceRoot=$workspace --output none --only-show-errors") {
@@ -118,6 +126,34 @@ try {
             $calls = $state.calls; $rejected = $false
             try { & $configure @invalid } catch { if ($_.Exception.Message -notlike "*$($case.Message)*") { throw }; $rejected = $true }
             if (!$rejected -or $state.calls -ne $calls) { throw 'Invalid candidate or target reached Azure.' }
+        }
+        # A case alias or a present null is not an absent workspace setting.
+        foreach ($invalidName in 'storage__workspaceroot','Storage__WorkspaceRoot') {
+            $state.settings = $settings.Clone()
+            $state.settings[$invalidName] = $null
+            $rejected = $false
+            try { & $configure @inputData } catch { if ($_.Exception.Message -notlike '*Unexpected app settings response*') { throw }; $rejected = $true }
+            if (!$rejected -or $state.writes -ne 1) { throw 'Ambiguous existing workspace setting was overwritten.' }
+        }
+        $state.settings = $settings.Clone()
+        $state.leakResponse = $true
+        $rejected = $false
+        $captured = @()
+        try { $captured = @(& $configure @inputData *>&1) }
+        catch {
+            if ($_.Exception.Message -notlike '*Unexpected app settings response*' -or $_.Exception.Message -match 'fixture-secret-never-log') { throw }
+            $rejected = $true
+        }
+        if (!$rejected -or $state.writes -ne 1 -or ($captured -join '') -match 'fixture-secret-never-log') {
+            throw 'Unexpected secret-bearing response was emitted or accepted.'
+        }
+        $state.leakResponse = $false
+        foreach ($flag in 'reserved','httpsOnly') {
+            $state[$flag] = !$state[$flag]
+            $rejected = $false
+            try { & $configure @inputData } catch { if ($_.Exception.Message -notlike '*does not match*') { throw }; $rejected = $true }
+            if (!$rejected -or $state.writes -ne 1) { throw 'Non-Windows or non-HTTPS app was configured.' }
+            $state[$flag] = !$state[$flag]
         }
         $state.failSet = $true
         $rejected = $false

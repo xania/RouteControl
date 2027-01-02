@@ -191,7 +191,12 @@ the tip of `main`. The job requires HTTPS `/health` to return both
    `Microsoft.Web/sites/config/list/Action`, `Microsoft.Web/sites/config/Write`
    and `Microsoft.Web/sites/publish/Action`. App Service authorizes settings
    writes at app scope, not per setting; the versioned deployment script
-   restricts its write to the one approved workspace key. Do not grant broad
+   restricts its write to the one approved workspace key. The read uses the
+   exact App Service appsettings/list endpoint via Azure CLI rather than the
+   higher-level list command, which also reads slot configuration names.
+   The CLI setting update preserves existing values by reading and merging the
+   settings collection before writing it; do not change settings concurrently
+   as an administrator during deployment. Do not grant broad
    built-in roles, resource-group/subscription assignments, application
    creation, or role-assignment permissions to GitHub. Use that existing app
    scope even if the role definition must be available at a parent scope.

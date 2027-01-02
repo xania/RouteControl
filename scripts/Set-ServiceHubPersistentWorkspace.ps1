@@ -16,7 +16,6 @@ $null = & (Join-Path $PSScriptRoot 'Assert-ServiceHubDeploymentPackage.ps1') -Pa
 if ($AppResourceId -notmatch '\A/subscriptions/(?<subscription>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/resourceGroups/(?<group>[a-z0-9][a-z0-9._()-]{0,89})/providers/Microsoft\.Web/sites/(?<site>[a-z0-9][a-z0-9-]{0,62})\z') {
     throw 'Expected the existing web app resource ID, not a resource group, slot or subscription.'
 }
-$target = @('--subscription', $Matches.subscription, '--resource-group', $Matches.group, '--name', $Matches.site)
 
 # This is the approved persistent Windows App Service data layout. The pipeline
 # only adds the missing workspace setting; it must never move existing data.
@@ -29,22 +28,44 @@ $expected = @{
 }
 
 function Read-ApplicationSettings {
-    # Select only the approved storage/package settings; never emit the CLI's
-    # response, errors, unknown settings or authentication secret values.
-    $query = "[?name=='Storage__Path' || name=='Storage__WorkspaceRoot' || name=='Marketplace__Directory' || name=='WEBSITE_RUN_FROM_PACKAGE' || name=='SCM_DO_BUILD_DURING_DEPLOYMENT'].{name:name,value:value}"
-    $raw = & az webapp config appsettings list @target --query $query --output json --only-show-errors 2>$null
+    # The high-level appsettings list command also reads slotConfigNames.
+    # Use the exact app settings list endpoint via Azure CLI instead; the
+    # approved role has no general configuration read or slot permissions.
+    # Return names to distinguish absence from null and case aliases, but
+    # project only the five storage/package values. Never emit this response.
+    $query = '{ names: keys(properties), values: properties.{ Storage__Path: Storage__Path, Storage__WorkspaceRoot: Storage__WorkspaceRoot, Marketplace__Directory: Marketplace__Directory, WEBSITE_RUN_FROM_PACKAGE: WEBSITE_RUN_FROM_PACKAGE, SCM_DO_BUILD_DURING_DEPLOYMENT: SCM_DO_BUILD_DURING_DEPLOYMENT } }'
+    $endpoint = "https://management.azure.com${AppResourceId}/config/appsettings/list?api-version=2024-11-01"
+    $raw = & az rest --method post --url $endpoint --query $query --output json --only-show-errors 2>$null
     if ($LASTEXITCODE -ne 0 -or !$raw) { throw 'Could not read the required app settings.' }
-    try { $items = @($raw | ConvertFrom-Json -ErrorAction Stop) } catch { throw 'Invalid app settings response.' }
+    try { $response = $raw | ConvertFrom-Json -AsHashtable -ErrorAction Stop } catch { throw 'Invalid app settings response.' }
+    if ($response -isnot [System.Collections.IDictionary] -or $response.Count -ne 2 -or
+        $response.names -isnot [array] -or $response.values -isnot [System.Collections.IDictionary]) {
+        throw 'Unexpected app settings response.'
+    }
+    $allowed = @($expected.Keys) + 'Storage__WorkspaceRoot'
+    $values = $response.values
+    if ($values.Count -ne $allowed.Count -or @($values.Keys | Where-Object { $_ -cnotin $allowed }).Count) {
+        throw 'Unexpected app settings response.'
+    }
     $settings = @{}
-    foreach ($item in $items) {
-        if ($item.name -notin (@($expected.Keys) + 'Storage__WorkspaceRoot') -or $settings.ContainsKey($item.name)) {
+    foreach ($name in $response.names) {
+        if ($name -isnot [string]) { throw 'Unexpected app settings response.' }
+        if ($name -notin $allowed) { continue }
+        if ($name -cnotin $allowed -or $settings.ContainsKey($name) -or
+            !$values.ContainsKey($name) -or $values[$name] -isnot [string]) {
             throw 'Unexpected app settings response.'
         }
-        $settings[$item.name] = $item.value
+        $settings[$name] = $values[$name]
+    }
+    # The projection returns null for an absent exact key. A non-null value
+    # with no matching name would be an ambiguous response, not absence.
+    foreach ($name in $allowed) {
+        if (!$settings.ContainsKey($name) -and $null -ne $values[$name]) {
+            throw 'Unexpected app settings response.'
+        }
     }
     return $settings
 }
-
 function Confirm-ExistingStorage($settings) {
     foreach ($name in $expected.Keys) {
         if (!$settings.ContainsKey($name) -or $settings[$name] -ine $expected[$name]) {
