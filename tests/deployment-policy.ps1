@@ -160,9 +160,13 @@ try {
         try { & $configure @inputData } catch { if ($_.Exception.Message -notlike '*Could not configure*') { throw }; $rejected = $true }
         if (!$rejected -or $state.writes -ne 2 -or $state.settings.ContainsKey('Storage__WorkspaceRoot')) { throw 'Failed update accepted.' }
     }
-    Write-Host 'PASS: exact release package, revision marker, authorization and superseded revision gates; no Azure access.'
+
 } finally {
     if (Test-Path -LiteralPath $package) { Remove-Item -LiteralPath $package }
     if (Test-Path -LiteralPath $wrong) { Remove-Item -LiteralPath $wrong }
     Remove-Item -LiteralPath $fixture.FullName
 }
+# The negative Azure CLI fixture intentionally leaves LASTEXITCODE nonzero.
+# Only a completely successful run (including cleanup) may return zero.
+Write-Host 'PASS: exact release package, revision marker, authorization and superseded revision gates; no Azure access.'
+exit 0
