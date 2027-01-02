@@ -84,6 +84,7 @@ public sealed class AssignmentModuleTests : IDisposable
             using var outsider = Client(host, Outsider);
             using var anonymous = host.GetTestClient();
             id = await Create(owner, "synthetic-alpha");
+            await Subscribe(provider, AlphaSource.Type.AssignmentTypeId);
             Assert.NotEqual(HttpStatusCode.OK, (await anonymous.GetAsync(Root + "/api/catalog")).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync(Root + "/api/catalog")).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await Publish(provider, id, first)).StatusCode);
@@ -147,6 +148,7 @@ public sealed class AssignmentModuleTests : IDisposable
         using var owner = Client(host, Owner);
         using var provider = Client(host, Provider);
         var id = await Create(owner, "synthetic-alpha");
+        await Subscribe(provider, AlphaSource.Type.AssignmentTypeId);
         var response = await owner.GetAsync(Root);
         var html = await response.Content.ReadAsStringAsync();
         Assert.True(response.Headers.CacheControl!.NoStore);
@@ -207,6 +209,173 @@ public sealed class AssignmentModuleTests : IDisposable
             (await owner.GetFromJsonAsync<OwnerAssignment[]>(Root + "/api/owned"))!).State);
     }
 
+    [Fact]
+    public async Task InboxMatchesExactTypeAndSurvivesRetryRestartAndRevocation()
+    {
+        Guid alpha;
+        await using (var host = await Start())
+        {
+            using var owner = Client(host, Owner);
+            using var provider = Client(host, Provider);
+            using var other = Client(host, OtherMember);
+            using var outsider = Client(host, Outsider);
+            alpha = await Create(owner, "synthetic-alpha");
+            var beta = await Create(owner, "synthetic-beta");
+            await Subscribe(provider, AlphaSource.Type.AssignmentTypeId);
+            await Subscribe(provider, AlphaSource.Type.AssignmentTypeId);
+            await Subscribe(other, BetaSource.Type.AssignmentTypeId);
+            Assert.Equal(HttpStatusCode.NotFound, (await other.PutAsync(SubscriptionPath(AlphaSource.Type.AssignmentTypeId), null)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await provider.PutAsync(SubscriptionPath(alpha), null)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync(Root + "/api/inbox")).StatusCode);
+            Assert.Empty(await Inbox(provider));
+
+            Assert.Equal(HttpStatusCode.OK, (await Publish(owner, alpha, new("Alpha offer", "Alpha summary"))).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await Publish(owner, alpha, new("Retry", "Retry"))).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await Publish(owner, beta, new("Beta offer", "Beta summary"))).StatusCode);
+            Assert.Equal(alpha, Assert.Single(await Inbox(provider)).AssignmentId);
+            Assert.Equal(beta, Assert.Single(await Inbox(other)).AssignmentId);
+            Assert.Equal(alpha, Assert.Single((await provider.GetFromJsonAsync<AssignmentListing[]>(Root + "/api/catalog"))!).AssignmentId);
+            var inbox = await provider.GetStringAsync(Root + "/api/inbox");
+            using var json = JsonDocument.Parse(inbox);
+            Assert.Equal(new[] { "assignmentId", "assignmentTypeId", "kind" },
+                Assert.Single(json.RootElement.EnumerateArray()).EnumerateObject().Select(property => property.Name).Order());
+        }
+
+        await using (var host = await Start())
+        {
+            using var provider = Client(host, Provider);
+            Assert.Equal(alpha, Assert.Single(await Inbox(provider)).AssignmentId);
+        }
+
+        await using (var host = await Start(revokedProvider: Provider))
+        {
+            using var provider = Client(host, Provider);
+            Assert.Empty(await Inbox(provider));
+            Assert.Empty((await provider.GetFromJsonAsync<AssignmentListing[]>(Root + "/api/catalog"))!);
+            Assert.Equal(HttpStatusCode.NotFound, (await Claim(provider, alpha)).StatusCode);
+            var subscription = SubscriptionPath(AlphaSource.Type.AssignmentTypeId);
+            Assert.Equal(HttpStatusCode.OK, (await provider.DeleteAsync(subscription)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await provider.DeleteAsync(subscription)).StatusCode);
+        }
+
+        await using var restored = await Start();
+        using var unsubscribed = Client(restored, Provider);
+        Assert.Empty(await Inbox(unsubscribed));
+    }
+
+    [Fact]
+    public async Task ConcurrentAwardsGrantOnlySelectedResourcesAndConsentedContact()
+    {
+        await using var host = await Start();
+        using var owner = Client(host, Owner);
+        using var provider = Client(host, Provider);
+        using var other = Client(host, OtherMember);
+        using var outsider = Client(host, Outsider);
+        var id = await Create(owner, "synthetic-beta");
+        var path = $"{Root}/{id:D}";
+        var api = $"{Root}/api/{id:D}";
+        var attachment = path + "/resources/Attachment";
+        var type = BetaSource.Type.AssignmentTypeId;
+        await Subscribe(provider, type);
+        Assert.Equal(HttpStatusCode.NotFound, (await Claim(provider, id)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Publish(owner, id, new("Offer", "Approved summary"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Claim(other, id)).StatusCode);
+        await Subscribe(other, type);
+        Assert.Equal(HttpStatusCode.OK, (await Claim(provider, id, "provider@example.invalid")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Claim(provider, id, "replacement@example.invalid")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Claim(other, id, "other@example.invalid")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await provider.GetAsync(attachment)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await provider.GetAsync(path + "/handoff")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await provider.GetAsync(api + "/interest")).StatusCode);
+        Assert.Equal(new[] { OtherMember, Provider }.Order(),
+            (await owner.GetFromJsonAsync<Guid[]>(api + "/interest"))!.Order());
+        Assert.Equal(HttpStatusCode.NotFound, (await provider.PostAsJsonAsync(api + "/award",
+            new AssignmentAward(Provider, false, true))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync(api + "/award",
+            new AssignmentAward(Provider, true, true))).StatusCode);
+
+        var candidates = new[] { Provider, OtherMember };
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var contenders = candidates.Select(candidate => Task.Run(async () =>
+        {
+            await start.Task;
+            using var response = await owner.PostAsJsonAsync(api + "/award",
+                new AssignmentAward(candidate, false, true, "owner@example.invalid"));
+            return response.StatusCode;
+        })).ToArray();
+        start.SetResult();
+        var results = await Task.WhenAll(contenders);
+        var winnerIndex = Array.IndexOf(results, HttpStatusCode.OK);
+        Assert.InRange(winnerIndex, 0, 1);
+        Assert.Contains(results[1 - winnerIndex], new[] { HttpStatusCode.NotFound, HttpStatusCode.Conflict });
+        var winner = winnerIndex == 0 ? provider : other;
+        var loser = winnerIndex == 0 ? other : provider;
+        Assert.Equal("selected attachment", await winner.GetStringAsync(attachment));
+        Assert.Equal(HttpStatusCode.NotFound, (await winner.GetAsync(path + "/resources/Source")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await loser.GetAsync(attachment)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync(attachment)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await loser.GetAsync(path + "/handoff")).StatusCode);
+        Assert.Equal("owner@example.invalid", (await winner.GetFromJsonAsync<AssignmentHandoff>(path + "/handoff"))!.SharedContact);
+        Assert.Equal(winnerIndex == 0 ? "provider@example.invalid" : "other@example.invalid",
+            (await owner.GetFromJsonAsync<AssignmentHandoff>(path + "/handoff"))!.SharedContact);
+        Assert.Equal(AssignmentNoticeKind.Awarded, Assert.Single(await Inbox(winner)).Kind);
+        Assert.Equal(AssignmentNoticeKind.AwardConfirmed, Assert.Single(await Inbox(owner)).Kind);
+        Assert.Empty(await Inbox(loser));
+        Assert.Equal(HttpStatusCode.Conflict, (await Withdraw(owner, id)).StatusCode);
+        Assert.Equal(AssignmentState.Awarded,
+            Assert.Single((await owner.GetFromJsonAsync<OwnerAssignment[]>(Root + "/api/owned"))!).State);
+
+        await using var restarted = await Start(revokedProvider: candidates[winnerIndex]);
+        using var revoked = Client(restarted, candidates[winnerIndex]);
+        Assert.Empty(await Inbox(revoked));
+        Assert.Equal(HttpStatusCode.NotFound, (await revoked.GetAsync(attachment)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await revoked.GetAsync(path + "/handoff")).StatusCode);
+    }
+
+    [Fact]
+    public async Task OwnerCannotAwardAfterUnsubscribeRoleRevocationOrWithdrawal()
+    {
+        Guid id;
+        await using (var host = await Start())
+        {
+            using var owner = Client(host, Owner);
+            using var provider = Client(host, Provider);
+            var type = AlphaSource.Type.AssignmentTypeId;
+            id = await Create(owner, "synthetic-alpha");
+            await Subscribe(provider, type);
+            Assert.Equal(HttpStatusCode.OK, (await Publish(owner, id, new("Offer", "Approved summary"))).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await Claim(provider, id)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await provider.DeleteAsync(SubscriptionPath(type))).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync($"{Root}/api/{id:D}/award",
+                new AssignmentAward(Provider, true, false))).StatusCode);
+            await Subscribe(provider, type);
+        }
+
+        await using var restarted = await Start(revokedProvider: Provider);
+        using var restartedOwner = Client(restarted, Owner);
+        var api = $"{Root}/api/{id:D}";
+        Assert.Empty((await restartedOwner.GetFromJsonAsync<Guid[]>(api + "/interest"))!);
+        Assert.Equal(HttpStatusCode.Conflict, (await restartedOwner.PostAsJsonAsync(api + "/award",
+            new AssignmentAward(Provider, true, false))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Withdraw(restartedOwner, id)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await restartedOwner.PostAsJsonAsync(api + "/award",
+            new AssignmentAward(Provider, true, false))).StatusCode);
+    }
+
+    private static string SubscriptionPath(Guid type) => $"{Root}/api/subscriptions/{type:D}";
+
+    private static async Task Subscribe(HttpClient client, Guid type)
+    {
+        using var response = await client.PutAsync(SubscriptionPath(type), null);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    private static async Task<AssignmentNotice[]> Inbox(HttpClient client) =>
+        (await client.GetFromJsonAsync<AssignmentNotice[]>(Root + "/api/inbox"))!;
+
+    private static Task<HttpResponseMessage> Claim(HttpClient client, Guid id, string? contact = null) =>
+        client.PostAsJsonAsync($"{Root}/api/{id:D}/interest", new AssignmentInterest(contact));
+
     private static Task<HttpResponseMessage> Publish(HttpClient client, Guid id, DiscoverySummary summary) =>
         client.PostAsJsonAsync($"{Root}/api/{id:D}/publish", summary);
 
@@ -231,7 +400,7 @@ public sealed class AssignmentModuleTests : IDisposable
             Assert.DoesNotContain(secret, json);
     }
 
-    private async Task<WebApplication> Start()
+    private async Task<WebApplication> Start(Guid? revokedProvider = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -243,7 +412,8 @@ public sealed class AssignmentModuleTests : IDisposable
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
         builder.Services.AddScoped<IAssignmentActor, TestActor>();
         builder.Services.AddSingleton<IAssignmentWorkspaceAccess, TestAccess>();
-        builder.Services.AddSingleton<IAssignmentProviderEligibility, TestAccess>();
+        builder.Services.AddSingleton<IAssignmentProviderEligibility>(new TestAccess(revokedProvider));
+        builder.Services.AddSingleton<IAssignmentResourceAccess, BetaResources>();
         builder.Services.AddScoped<IAssignmentPublishedHandler, EventProbe>();
         builder.Services.AddAssignments(directory, AlphaSource.Type, BetaSource.Type);
 
@@ -313,14 +483,27 @@ public sealed class AssignmentModuleTests : IDisposable
             ? user : null;
     }
 
-    private sealed class TestAccess : IAssignmentWorkspaceAccess, IAssignmentProviderEligibility
+    private sealed class TestAccess(Guid? revokedProvider = null) : IAssignmentWorkspaceAccess, IAssignmentProviderEligibility
     {
         public bool CanAccess(Guid userId, Guid workspaceId) =>
             (workspaceId == Workspace || workspaceId == OtherWorkspace) &&
             (userId == Owner || userId == Provider || userId == OtherMember);
 
         public bool IsEligible(Guid userId, Guid workspaceId, Guid assignmentTypeId) =>
-            userId == Provider && assignmentTypeId == AlphaSource.Type.AssignmentTypeId;
+            userId != revokedProvider &&
+            ((userId == Provider && assignmentTypeId == AlphaSource.Type.AssignmentTypeId) ||
+             ((userId == Provider || userId == OtherMember) && assignmentTypeId == BetaSource.Type.AssignmentTypeId));
+    }
+
+    private sealed class BetaResources : IAssignmentResourceAccess
+    {
+        public Guid AssignmentTypeId => BetaSource.Type.AssignmentTypeId;
+
+        public ValueTask<Stream?> OpenReadAsync(AssignmentResourceGrant grant, CancellationToken cancellationToken) =>
+            ValueTask.FromResult<Stream?>(grant.WorkspaceId == Workspace && grant.OwnerId == Owner &&
+                grant.Resource == AssignmentResource.Attachment && grant.OpaqueReference == PrivateAttachment
+                ? new MemoryStream(Encoding.UTF8.GetBytes("selected attachment"))
+                : null);
     }
 
     private sealed class EventProbe(IHttpContextAccessor context) : IAssignmentPublishedHandler

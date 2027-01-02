@@ -2,9 +2,10 @@ using Microsoft.Data.Sqlite;
 
 namespace ServiceHub.Assignments;
 
-internal sealed class AssignmentStore
+internal sealed partial class AssignmentStore
 {
-    private const long SchemaVersion = 25001;
+    private const long DraftSchemaVersion = 25001;
+    private const long SchemaVersion = 27001;
     private readonly string connectionString;
 
     public AssignmentStore(string directory)
@@ -22,13 +23,13 @@ internal sealed class AssignmentStore
         command.Transaction = transaction;
         command.CommandText = "PRAGMA user_version";
         var version = command.ExecuteScalar();
-        if (!Equals(version, SchemaVersion))
+        if (!Equals(version, SchemaVersion) && !Equals(version, DraftSchemaVersion))
         {
             command.CommandText = "SELECT count(*) FROM sqlite_schema";
             if (!Equals(version, 0L) || !Equals(command.ExecuteScalar(), 0L))
                 throw new InvalidOperationException("Expected a dedicated Assignments database.");
 
-            command.CommandText = $"""
+            command.CommandText = """
                 CREATE TABLE assignments (
                     id TEXT PRIMARY KEY NOT NULL,
                     workspace_id TEXT NOT NULL,
@@ -48,8 +49,13 @@ internal sealed class AssignmentStore
                 );
                 CREATE INDEX assignments_owner ON assignments(workspace_id, owner_id);
                 CREATE INDEX assignments_discovery ON assignments(workspace_id, state);
-                PRAGMA user_version = {SchemaVersion};
+
                 """;
+            command.ExecuteNonQuery();
+        }
+        if (!Equals(version, SchemaVersion))
+        {
+            command.CommandText = $"{ProviderSchema}\nPRAGMA user_version = {SchemaVersion};";
             command.ExecuteNonQuery();
         }
         transaction.Commit();
@@ -71,11 +77,10 @@ internal sealed class AssignmentStore
         command.ExecuteNonQuery();
     }
 
-    public AssignmentResult Publish(Guid workspace, Guid owner, Guid id, DiscoverySummary summary)
+    private static AssignmentResult Publish(SqliteTransaction transaction, Guid workspace, Guid owner, Guid id,
+        DiscoverySummary summary)
     {
-        using var connection = Open();
-        using var transaction = connection.BeginTransaction(deferred: false);
-        using var command = ScopedCommand(connection, workspace, owner, id);
+        using var command = ScopedCommand(transaction.Connection!, workspace, owner, id);
         command.Transaction = transaction;
         command.CommandText = """
             UPDATE assignments SET state = 1, public_title = $title, public_summary = $summary
@@ -88,7 +93,6 @@ internal sealed class AssignmentStore
         var result = type is null
             ? ExistingState(command, AssignmentState.Published, id)
             : new(AssignmentOutcome.Success, id, new(id, Guid.Parse(type), summary.Title, summary.Summary));
-        transaction.Commit();
         return result;
     }
 
@@ -101,6 +105,7 @@ internal sealed class AssignmentStore
         command.CommandText = """
             UPDATE assignments SET state = 2, public_title = NULL, public_summary = NULL
             WHERE workspace_id = $workspace AND owner_id = $owner AND id = $id AND state = 1
+                AND NOT EXISTS (SELECT 1 FROM awards WHERE assignment_id = $id)
             """;
         var result = command.ExecuteNonQuery() == 1
             ? new(AssignmentOutcome.Success, id)
@@ -114,26 +119,34 @@ internal sealed class AssignmentStore
         using var connection = Open();
         using var command = ScopedCommand(connection, workspace, owner);
         command.CommandText = """
-            SELECT id, type_id, title, description, state FROM assignments
+            SELECT id, type_id, title, description, state, source_ref IS NOT NULL, attachment_ref IS NOT NULL,
+                EXISTS (SELECT 1 FROM awards WHERE assignment_id = assignments.id)
+            FROM assignments
             WHERE workspace_id = $workspace AND owner_id = $owner ORDER BY id
             """;
         using var reader = command.ExecuteReader();
         var assignments = new List<OwnerAssignment>();
         while (reader.Read())
             assignments.Add(new(ReadId(reader, 0), ReadId(reader, 1), reader.GetString(2),
-                reader.GetString(3), (AssignmentState)reader.GetInt32(4)));
+                reader.GetString(3), reader.GetBoolean(7) ? AssignmentState.Awarded : (AssignmentState)reader.GetInt32(4),
+                reader.GetBoolean(5), reader.GetBoolean(6)));
         return assignments;
     }
 
-    public IReadOnlyList<AssignmentListing> ListPublished(Guid workspace)
+    public IReadOnlyList<AssignmentListing> ListPublished(Guid workspace, Guid provider)
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, type_id, public_title, public_summary FROM assignments
-            WHERE workspace_id = $workspace AND state = 1 ORDER BY id
+            WHERE workspace_id = $workspace AND state = 1
+                AND EXISTS (SELECT 1 FROM subscriptions s
+                    WHERE s.type_id = assignments.type_id AND s.provider_id = $provider)
+                AND NOT EXISTS (SELECT 1 FROM awards WHERE assignment_id = assignments.id)
+            ORDER BY id
             """;
         command.Parameters.AddWithValue("$workspace", workspace.ToString("D"));
+        command.Parameters.AddWithValue("$provider", provider.ToString("D"));
         using var reader = command.ExecuteReader();
         var listings = new List<AssignmentListing>();
         while (reader.Read())

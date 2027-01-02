@@ -7,10 +7,32 @@ public sealed record CreateAssignmentDraft(Guid AssignmentTypeId, string Title, 
 
 public sealed record DiscoverySummary(string Title, string Summary);
 
-public enum AssignmentState { Draft = 0, Published = 1, Withdrawn = 2 }
+public enum AssignmentState { Draft = 0, Published = 1, Withdrawn = 2, Awarded = 3 }
 
 public sealed record OwnerAssignment(Guid AssignmentId, Guid AssignmentTypeId, string Title,
-    string Description, AssignmentState State);
+    string Description, AssignmentState State, bool HasSource = false, bool HasAttachment = false);
+
+public enum AssignmentNoticeKind { Published, Awarded, AwardConfirmed }
+
+public sealed record AssignmentNotice(Guid AssignmentId, Guid AssignmentTypeId, AssignmentNoticeKind Kind);
+
+public sealed record AssignmentInterest(string? SharedContact = null);
+
+public sealed record AssignmentAward(Guid ProviderId, bool ShareSource, bool ShareAttachment,
+    string? SharedContact = null);
+
+public sealed record AssignmentHandoff(string? SharedContact);
+
+public enum AssignmentResource { Source, Attachment }
+
+public sealed record AssignmentResourceGrant(Guid AssignmentId, Guid AssignmentTypeId, Guid WorkspaceId,
+    Guid OwnerId, Guid ProviderId, AssignmentResource Resource, string OpaqueReference);
+
+public interface IAssignmentResourceAccess
+{
+    Guid AssignmentTypeId { get; }
+    ValueTask<Stream?> OpenReadAsync(AssignmentResourceGrant grant, CancellationToken cancellationToken);
+}
 
 public sealed record AssignmentListing(Guid AssignmentId, Guid AssignmentTypeId, string Title, string Summary);
 
