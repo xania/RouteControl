@@ -43,6 +43,87 @@ try {
             if (!$rejected) { throw 'Invalid package was accepted.' }
         }
     }
+    & {
+        # Mock Azure CLI at the command boundary: no network, credentials, or
+        # production settings. The expected arguments deliberately allow one key only.
+        $settings = @{
+            Storage__Path = 'D:\home\data\ServiceHub\profiles\routecontrol.db'
+            Marketplace__Directory = 'D:\home\data\ServiceHub\marketplace'
+            WEBSITE_RUN_FROM_PACKAGE = '1'
+            SCM_DO_BUILD_DURING_DEPLOYMENT = 'false'
+        }
+        $state = @{
+            settings = $settings.Clone(); writes = 0; calls = 0; failSet = $false
+            hostname = 'fixture.azurewebsites.net'; reserved = $false; httpsOnly = $true
+        }
+        $resourceId = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/fixture/providers/Microsoft.Web/sites/fixture'
+        $workspace = 'D:\home\data\ServiceHub\workspaces'
+        function az {
+            $state.calls++
+            $global:LASTEXITCODE = 0
+            $command = ($args[0..([Math]::Min(3,$args.Count-1))] -join ' ')
+            if ($args[0] -ceq 'webapp' -and $args[1] -ceq 'show') {
+                if ($resourceId -cnotin $args) { throw 'Wrong app resource.' }
+                @{hostname=$state.hostname;reserved=$state.reserved;httpsOnly=$state.httpsOnly} | ConvertTo-Json -Compress
+            } elseif ($command -ceq 'webapp config appsettings list') {
+                foreach ($expected in '11111111-1111-1111-1111-111111111111','fixture','--subscription','--resource-group','--name','--query') {
+                    if ($expected -cnotin $args) { throw 'Settings read not scoped.' }
+                }
+                $query = $args[([array]::IndexOf($args,'--query'))+1]
+                if ($query -match 'Authentication|Google|secret' -or $query -notmatch 'Storage__WorkspaceRoot') { throw 'Read exceeded settings scope.' }
+                @($state.settings.GetEnumerator() | ForEach-Object { @{name=$_.Key;value=$_.Value} }) | ConvertTo-Json -Compress
+            } elseif ($command -ceq 'webapp config appsettings set') {
+                $state.writes++
+                if ($resourceId -cnotin $args -or ($args -join ' ') -cne "webapp config appsettings set --ids $resourceId --settings Storage__WorkspaceRoot=$workspace --output none --only-show-errors") {
+                    throw 'Azure write exceeded the approved single setting or target.'
+                }
+                if ($state.failSet) { $global:LASTEXITCODE = 17; return }
+                $state.settings['Storage__WorkspaceRoot'] = $workspace
+            } else { throw 'Unexpected Azure operation.' }
+        }
+        $configure = Join-Path $root 'scripts/Set-ServiceHubPersistentWorkspace.ps1'
+        $inputData = @{AppHostname='fixture.azurewebsites.net';AppResourceId=$resourceId;PackagePath=$package;Revision=$revision}
+        & $configure @inputData
+        if ($state.writes -ne 1 -or $state.settings['Storage__WorkspaceRoot'] -cne $workspace) { throw 'Missing approved workspace setting.' }
+        & $configure @inputData
+        if ($state.writes -ne 1) { throw 'Idempotent deployment changed configuration again.' }
+        foreach ($name in $settings.Keys) {
+            if ($state.settings[$name] -cne $settings[$name]) { throw 'An existing setting changed.' }
+        }
+        foreach ($case in @(
+            @{Key='Storage__WorkspaceRoot';Value='D:\home\different';Message='workspace root differs'},
+            @{Key='Storage__Path';Value='D:\home\site\wwwroot\bad.db';Message='differs from the approved layout'},
+            @{Key='Marketplace__Directory';Value='D:\home\different';Message='differs from the approved layout'},
+            @{Key='WEBSITE_RUN_FROM_PACKAGE';Value='0';Message='differs from the approved layout'}
+        )) {
+            $state.settings = $settings.Clone()
+            $state.settings[$case.Key] = $case.Value
+            $rejected = $false
+            try { & $configure @inputData } catch { if ($_.Exception.Message -notlike "*$($case.Message)*") { throw }; $rejected = $true }
+            if (!$rejected -or $state.writes -ne 1) { throw 'Unexpected configuration was changed.' }
+        }
+        $state.settings = $settings.Clone()
+        $state.hostname = 'other.azurewebsites.net'
+        $rejected = $false
+        try { & $configure @inputData } catch { if ($_.Exception.Message -notlike '*does not match*') { throw }; $rejected = $true }
+        if (!$rejected -or $state.writes -ne 1) { throw 'Wrong host was configured.' }
+        $state.hostname = $inputData.AppHostname
+        foreach ($case in @(
+            @{Revision=$other;Message='does not match the verified revision'},
+            @{PackagePath=$wrong;Message='no valid revision marker'},
+            @{AppResourceId='/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/fixture';Message='Expected the existing web app resource ID'}
+        )) {
+            $invalid = $inputData.Clone()
+            foreach ($name in $case.Keys | Where-Object { $_ -ne 'Message' }) { $invalid[$name] = $case[$name] }
+            $calls = $state.calls; $rejected = $false
+            try { & $configure @invalid } catch { if ($_.Exception.Message -notlike "*$($case.Message)*") { throw }; $rejected = $true }
+            if (!$rejected -or $state.calls -ne $calls) { throw 'Invalid candidate or target reached Azure.' }
+        }
+        $state.failSet = $true
+        $rejected = $false
+        try { & $configure @inputData } catch { if ($_.Exception.Message -notlike '*Could not configure*') { throw }; $rejected = $true }
+        if (!$rejected -or $state.writes -ne 2 -or $state.settings.ContainsKey('Storage__WorkspaceRoot')) { throw 'Failed update accepted.' }
+    }
     Write-Host 'PASS: exact release package, revision marker, authorization and superseded revision gates; no Azure access.'
 } finally {
     if (Test-Path -LiteralPath $package) { Remove-Item -LiteralPath $package }

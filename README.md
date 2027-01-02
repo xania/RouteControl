@@ -153,12 +153,18 @@ the tip of `main`. The job requires HTTPS `/health` to return both
 2. In the existing test app, confirm the F1 plan, the .NET 10 runtime and
    working startup command, HTTPS Only, and disabled SCM and FTP basic
    authentication. Keep the existing Google OAuth settings and redirect URI.
-   Verify the configured `Storage__Path`, `Storage__WorkspaceRoot`, and
-   `Marketplace__Directory` point to the existing writable persistent data
-   outside `site/wwwroot`, with working SQLite file locking. Use the app's
-   persistent home storage and verify it is mounted across restarts. If any
-   live store is still inside the deployed tree, pause activation until the
-   owner approves a separate backed-up storage migration.
+   The approved Windows app's existing persistent settings are
+   `Storage__Path=D:\home\data\ServiceHub\profiles\routecontrol.db` and
+   `Marketplace__Directory=D:\home\data\ServiceHub\marketplace`.
+   The deployment pipeline uses Azure CLI to add only a missing
+   `Storage__WorkspaceRoot=D:\home\data\ServiceHub\workspaces`, outside
+   `site/wwwroot`; it does nothing when that value is already correct.
+   It refuses a different existing workspace root or changed central,
+   marketplace, or package settings. It never migrates or resets a data store,
+   overwrites OAuth settings, or prints app setting values. Verify persistent
+   home storage and SQLite locking across restarts; if any live workspace
+   data is still inside the deployed tree, separate backed-up migration and
+   owner approval are required before enabling deployment.
 3. Configure the existing app once for local Run From Package
    (`WEBSITE_RUN_FROM_PACKAGE=1`) and prebuilt ZIPs
    (`SCM_DO_BUILD_DURING_DEPLOYMENT=false`). Confirm the app's first release
@@ -174,12 +180,21 @@ the tip of `main`. The job requires HTTPS `/health` to return both
    `repo:xania/ServiceHub:environment:servicehub-test`. The environment's
    branch rule supplies the branch restriction for this subject. Keep client
    and tenant IDs in the environment secrets `AZURE_CLIENT_ID` and
-   `AZURE_TENANT_ID`. Use federation without a client secret or publish profile.
+   `AZURE_TENANT_ID`. Also configure `AZURE_SUBSCRIPTION_ID` and the complete
+   existing web app resource ID (`AZURE_WEBAPP_RESOURCE_ID`) as environment secrets.
+   Use federation without a client secret or publish profile. The Azure CLI
+   step verifies the resource ID matches the configured HTTPS Windows hostname.
    [Azure OIDC setup](https://learn.microsoft.com/en-us/azure/app-service/deploy-github-actions)
-5. An Azure administrator assigns a custom role containing
-   `Microsoft.Web/sites/publish/Action` to the dedicated principal at the
-   existing web app's resource scope only. Use that scope for the assignment
-   even if the custom role definition must be available at a parent scope.
+5. An Entra/Azure administrator creates the dedicated federated identity
+   and assigns a custom role at the existing web app resource scope only.
+   The deployment needs `Microsoft.Web/sites/read`,
+   `Microsoft.Web/sites/config/list/Action`, `Microsoft.Web/sites/config/Write`
+   and `Microsoft.Web/sites/publish/Action`. App Service authorizes settings
+   writes at app scope, not per setting; the versioned deployment script
+   restricts its write to the one approved workspace key. Do not grant broad
+   built-in roles, resource-group/subscription assignments, application
+   creation, or role-assignment permissions to GitHub. Use that existing app
+   scope even if the role definition must be available at a parent scope.
    [Kudu role requirements](https://learn.microsoft.com/en-us/azure/app-service/resources-kudu#rbac-permissions-required-to-access-kudu)
 6. Once approved and configured, set the repository variable
    `SERVICEHUB_TEST_DEPLOY_ENABLED=true`. Use the next verified main push for
