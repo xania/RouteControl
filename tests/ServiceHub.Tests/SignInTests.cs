@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ServiceHub.Authentication;
 using ServiceHub.Demo;
 using ServiceHub.Domain;
+using ServiceHub.Storage;
 using ServiceHub.Web;
 using Xunit;
 
@@ -80,7 +81,7 @@ public sealed partial class SignInTests : IDisposable
     }
 
     private async Task<WebApplication> Start(string? externalStorageDirectory = null, bool invitations = false,
-        DemoRoot? demo = null, TimeProvider? clock = null)
+        DemoRoot? demo = null, TimeProvider? clock = null, IPlanningEntitlement? planning = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -109,6 +110,10 @@ public sealed partial class SignInTests : IDisposable
             builder.Services.AddTransient<IInvitationEmailTransport, PreviewInvitationEmailTransport>();
         }
         builder.WebHost.UseTestServer();
+        if (planning is not null)
+        {
+            builder.Services.AddSingleton(planning);
+        }
         if (clock is not null)
         {
             builder.Services.AddSingleton(clock);

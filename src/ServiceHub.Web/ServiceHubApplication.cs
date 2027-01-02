@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using ServiceHub.Authentication;
 using ServiceHub.Demo;
 using ServiceHub.Domain;
@@ -92,6 +93,7 @@ public static class ServiceHubApplication
             configuration["Forms:CatalogAdministrators"]));
         builder.Services.AddSingleton<IWorkspaceStorage>(new SqliteWorkspaceStorage(workspaceRoot, path, marketplacePath));
         builder.Services.AddSingleton<WorkspaceAccess>();
+        builder.Services.TryAddSingleton<IPlanningEntitlement, DenyPlanningEntitlement>();
         builder.Services.AddAntiforgery();
         if (builder.Environment.IsDevelopment())
         {
@@ -143,6 +145,7 @@ public static class ServiceHubApplication
         app.MapGet("/profile", Profile).RequireAuthorization();
         MarketplaceEndpoints.Map(app);
         WorkspaceEndpoints.Map(app);
+        PlanningEndpoints.Map(app);
         InvitationEndpoints.Map(app);
         app.MapForms();
         return app;

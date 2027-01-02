@@ -89,6 +89,25 @@ and membership metadata separately. Removing a workspace directory takes that
 workspace's data offline and leaves its registry and membership intact. These
 operations are operator-managed and have no HTTP endpoints.
 
+## Private route planning
+
+Planning requires a signed-in member with an explicit planning entitlement for
+the requested workspace. The built-in entitlement provider denies access by
+default. Both endpoints accept JSON and require the dashboard's antiforgery
+cookie and token, sent in the `RequestVerificationToken` header.
+
+- `PUT /workspaces/{id}/planning/facts` replaces that workspace's planning facts.
+  Send `loading` and `unloading` durations and a `legs` array with `from`, `to`,
+  `duration`, and `kilometers` for each directed connection. Durations use
+  strings such as `00:30:00`. Locations match catalogue text exactly.
+- `POST /workspaces/{id}/planning/preview` takes `offerIds`, `startLocation`,
+  `startsAt`, `horizonEndsAt`, `currency`, `costPerHour`, and
+  `costPerKilometer`. Use ISO 8601 timestamps with offsets and select up to 12
+  catalogue offers in the same currency. The hourly rate applies to travel,
+  waiting, loading, and unloading. The preview includes route segments, gross
+  return, costs, net return, and search coverage. Previewing leaves the
+  catalogue and stored planning facts unchanged.
+
 ## Workspace invitations
 
 Workspace administrators can create and revoke invitations from the dashboard.
