@@ -121,6 +121,36 @@ Invitation links expire after 48 hours and should be handled like passwords.
 The recipient signs in with their own account and confirms acceptance before
 receiving member access to the named workspace.
 
+## Translator onboarding
+
+Signed-in users can submit an application from the dashboard with directional
+language pairs such as `en>nl`, qualification details, and optional textual
+evidence. Approval is manual and does not confer sworn or legal translator status.
+
+Set `TranslatorOnboarding__ReviewerIds` to a comma-separated list of designated
+reviewers' internal profile IDs, available from their own `/profile` responses.
+An empty list leaves review disabled. Designated reviewers can approve, reject,
+or revoke other users' applications at `/translator/review`. Only the applicant
+and designated reviewers can view the applicant's qualifications and evidence.
+
+The module owns its SQLite table. ServiceHub supplies its private profile database
+path to keep onboarding data with the corresponding ordinary or demo profiles.
+A host can supply a different private database and implement `ITranslatorIdentity`
+with its own authenticated user IDs and reviewer policy.
+
+`ITranslatorEligibility` reads the current approval on each call. Translation
+adapters should call `IsEligible` with the directional pair at the point where
+they authorize acceptance or access, including delivery through an existing
+subscription. Keep that lookup in the adapter and pass the resulting decision
+to assignment code. The same approval state supplies `isTranslator` in the
+internal profile and requires no separate grant to synchronize or cache.
+
+The application and reviewer detail URLs ending in `/application` return JSON.
+Writes use authenticated URL-encoded form submissions with the antiforgery
+token from the associated page. Adding `Accept: application/json` to a successful
+review write returns the new status and the `TranslatorRoleChanged` event for an
+approval or revocation.
+
 ## Verification
 
     pwsh -NoProfile -File ./verify.ps1
