@@ -42,6 +42,11 @@ try {
             }
             $expectedCalls = if ($restoreExit -eq 0) {2} else {1}
             if ($fixture.calls.Count -ne $expectedCalls) {throw 'Unexpected continuation after restore.'}
+            foreach ($invocation in $fixture.calls) {
+                if ('-m:1' -notin $invocation -or '-nodeReuse:false' -notin $invocation) {
+                    throw 'Verification must use one MSBuild node without node reuse.'
+                }
+            }
         }
     }
 } finally {
