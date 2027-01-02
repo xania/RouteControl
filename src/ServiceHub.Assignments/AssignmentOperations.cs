@@ -18,6 +18,7 @@ public sealed class AssignmentTypes
 
     public IEnumerable<AssignmentType> All => types.Values;
     internal bool Contains(Guid id) => types.ContainsKey(id);
+    internal bool RequiresSourceWorkflow(Guid id) => types.TryGetValue(id, out var type) && type.RequiresSourceWorkflow;
 }
 
 public sealed partial class AssignmentOperations
@@ -43,9 +44,7 @@ public sealed partial class AssignmentOperations
         if (AuthorizedUser(workspaceId) is not Guid owner)
             return new(AssignmentOutcome.NotFound);
 
-        if (!types.Contains(draft.AssignmentTypeId) || !ValidText(draft.Title, 120) ||
-            !ValidText(draft.Description, 2000) || draft.SourceReference is { Length: > 1024 } ||
-            draft.AttachmentReference is { Length: > 1024 })
+        if (types.RequiresSourceWorkflow(draft.AssignmentTypeId) || !ValidDraft(draft))
             return new(AssignmentOutcome.Invalid);
 
         var id = Guid.NewGuid();
@@ -53,15 +52,46 @@ public sealed partial class AssignmentOperations
         return new(AssignmentOutcome.Success, id);
     }
 
+    public AssignmentResult PublishSource(Guid workspaceId, Guid id, CreateAssignmentDraft draft, DiscoverySummary summary)
+    {
+        if (AuthorizedUser(workspaceId) is not Guid owner)
+            return new(AssignmentOutcome.NotFound);
+        if (id == Guid.Empty || !types.RequiresSourceWorkflow(draft.AssignmentTypeId) || !ValidDraft(draft) ||
+            draft.AttachmentReference is null || !ValidSummary(summary))
+            return new(AssignmentOutcome.Invalid);
+
+        using var publication = store.BeginPublication();
+        if (!publication.EnsureSourceDraft(id, workspaceId, owner, draft))
+            return new(AssignmentOutcome.Conflict);
+        var result = Publish(publication, workspaceId, owner, id, summary);
+        publication.Commit();
+        return result;
+    }
+
+    private bool ValidDraft(CreateAssignmentDraft draft) =>
+        types.Contains(draft.AssignmentTypeId) && ValidText(draft.Title, 120) &&
+        ValidText(draft.Description, 2000) && draft.SourceReference is not { Length: > 1024 } &&
+        draft.AttachmentReference is not { Length: > 1024 };
+
+    private static bool ValidSummary(DiscoverySummary summary) =>
+        ValidText(summary.Title, 120) && ValidText(summary.Summary, 500);
+
     public AssignmentResult Publish(Guid workspaceId, Guid assignmentId, DiscoverySummary summary)
     {
         if (AuthorizedUser(workspaceId) is not Guid owner)
             return new(AssignmentOutcome.NotFound);
-
-        if (!ValidText(summary.Title, 120) || !ValidText(summary.Summary, 500))
+        if (!ValidSummary(summary))
             return new(AssignmentOutcome.Invalid);
 
         using var publication = store.BeginPublication();
+        var result = Publish(publication, workspaceId, owner, assignmentId, summary);
+        publication.Commit();
+        return result;
+    }
+
+    private AssignmentResult Publish(AssignmentStore.PublicationTransaction publication, Guid workspaceId,
+        Guid owner, Guid assignmentId, DiscoverySummary summary)
+    {
         var result = publication.Publish(workspaceId, owner, assignmentId, summary);
         if (result.Published is { } published)
         {
@@ -70,7 +100,6 @@ public sealed partial class AssignmentOperations
                 .ToArray();
             publication.AddNotices(assignmentId, recipients);
         }
-        publication.Commit();
         return result;
     }
 

@@ -55,6 +55,8 @@ public sealed partial class AssignmentOperations
             return new(AssignmentOutcome.Invalid);
         if (store.OpenType(workspace, assignment, owner) is not Guid type)
             return new(AssignmentOutcome.NotFound);
+        if (types.RequiresSourceWorkflow(type) && !award.ShareAttachment)
+            return new(AssignmentOutcome.Invalid);
         if (!Eligible(award.ProviderId, workspace, type))
             return new(AssignmentOutcome.Conflict);
 
