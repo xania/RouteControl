@@ -130,11 +130,28 @@ $port = $listener.LocalEndpoint.Port
 $listener.Stop()
 $baseUrl = "http://127.0.0.1:$port"
 $dll = Join-Path $web.DirectoryName ("bin/Release/net10.0/" + $web.BaseName + ".dll")
-$smokeDirectory = [System.IO.Directory]::CreateDirectory((Join-Path ([System.IO.Path]::GetTempPath()) ('servicehub-smoke-' + [guid]::NewGuid().ToString('N'))))
+# Keep the normal defaults for other storage modules. Reject inherited path
+# overrides that could direct this smoke outside its isolated content root.
+foreach ($key in [Environment]::GetEnvironmentVariables().Keys) {
+    $normalized = ([string]$key).Replace('__', ':')
+    if ($normalized -imatch '(?:^|_)(Storage:WorkspaceRoot|Marketplace:Directory|Forms:Directory)$') {
+        throw 'Unexpected inherited smoke storage override.'
+    }
+}
+$smokeDirectory = [IO.Directory]::CreateTempSubdirectory('servicehub-smoke-')
+# This root is an isolated artifact, not a cleanup authorization. It contains
+# only disposable smoke state. A trusted lifecycle owner may later reclaim it.
+$smokeArtifactId = $smokeDirectory.Name
+if ($smokeArtifactId -cnotmatch '\Aservicehub-smoke-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)?\z') {
+    throw 'Unexpected disposable smoke artifact identity.'
+}
+$smokeMarker = Join-Path $smokeDirectory.FullName '.servicehub-smoke-artifact'
+[IO.File]::WriteAllText($smokeMarker, ('Retained smoke artifact v1. Not a deletion authorization. Head=' + $Head))
 $launch = @{
     FilePath = (Get-Command dotnet).Source
-    ArgumentList = @('"' + $dll + '"', '--urls', $baseUrl,
-        '--environment', 'Production', '--Storage:Path=data/smoke.db',
+    ArgumentList = @(('"' + $dll + '"'), '--urls', $baseUrl,
+        '--environment', 'Production', '--contentRoot', ('"' + $smokeDirectory.FullName + '"'),
+        '--Storage:Path=data/smoke.db',
         '--Authentication:Google:ClientId=', '--Authentication:Google:ClientSecret=')
     PassThru = $true
     WorkingDirectory = $smokeDirectory.FullName
@@ -169,16 +186,10 @@ try {
         Stop-Process -Id $process.Id -ErrorAction Stop
         $process.WaitForExit()
     }
-    $dataDirectory = Join-Path $smokeDirectory.FullName 'data'
-    if ([System.IO.Directory]::Exists($dataDirectory)) {
-        foreach ($file in [System.IO.Directory]::EnumerateFiles($dataDirectory)) {
-            [System.IO.File]::Delete($file)
-        }
-        [System.IO.Directory]::Delete($dataDirectory)
-    }
-    [IO.File]::Delete((Join-Path $smokeDirectory.FullName 'smoke.stdout'))
-    [IO.File]::Delete((Join-Path $smokeDirectory.FullName 'smoke.stderr'))
-    $smokeDirectory.Delete()
+    # The application may create arbitrary descendants. Never enumerate,
+    # follow, or delete its artifact tree here, even on a failed smoke test.
+    # Process, application assertions and cancellation remain independent.
+    if (!$structured) { Write-Host ("Disposable smoke artifacts retained. Lifecycle artifact id: " + $smokeArtifactId) }
 }
 
 $unique = @($restoreWarnings + $testWarnings | Sort-Object -Property code,location,message -Unique)
