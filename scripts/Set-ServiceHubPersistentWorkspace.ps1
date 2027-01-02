@@ -18,8 +18,11 @@ if ($AppResourceId -notmatch '\A/subscriptions/(?<subscription>[0-9a-f]{8}-[0-9a
 }
 
 # This is the approved persistent Windows App Service data layout. The pipeline
-# only adds the missing workspace setting; it must never move existing data.
-$workspace = 'D:\home\data\ServiceHub\workspaces'
+# only adds missing workspace and Forms settings; it must never move existing data.
+$addOnly = [ordered]@{
+    'Storage__WorkspaceRoot' = 'D:\home\data\ServiceHub\workspaces'
+    'Forms__Directory' = 'D:\home\data\ServiceHub\forms'
+}
 $expected = @{
     'Storage__Path' = 'D:\home\data\ServiceHub\profiles\routecontrol.db'
     'Marketplace__Directory' = 'D:\home\data\ServiceHub\marketplace'
@@ -27,22 +30,37 @@ $expected = @{
     'SCM_DO_BUILD_DURING_DEPLOYMENT' = 'false'
 }
 
+function Assert-UniqueJsonObject($Element) {
+    if ($Element.ValueKind -ne [Text.Json.JsonValueKind]::Object) { throw 'Expected JSON object.' }
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($property in $Element.EnumerateObject()) {
+        if (!$names.Add($property.Name)) { throw 'Ambiguous JSON property.' }
+    }
+}
 function Read-ApplicationSettings {
     # The high-level appsettings list command also reads slotConfigNames.
     # Use the exact app settings list endpoint via Azure CLI instead; the
     # approved role has no general configuration read or slot permissions.
     # Return names to distinguish absence from null and case aliases, but
-    # project only the five storage/package values. Never emit this response.
-    $query = '{ names: keys(properties), values: properties.{ Storage__Path: Storage__Path, Storage__WorkspaceRoot: Storage__WorkspaceRoot, Marketplace__Directory: Marketplace__Directory, WEBSITE_RUN_FROM_PACKAGE: WEBSITE_RUN_FROM_PACKAGE, SCM_DO_BUILD_DURING_DEPLOYMENT: SCM_DO_BUILD_DURING_DEPLOYMENT } }'
+    # project only the six storage/package values. Never emit this response.
+    $query = '{ names: keys(properties), values: properties.{ Storage__Path: Storage__Path, Storage__WorkspaceRoot: Storage__WorkspaceRoot, Marketplace__Directory: Marketplace__Directory, Forms__Directory: Forms__Directory, WEBSITE_RUN_FROM_PACKAGE: WEBSITE_RUN_FROM_PACKAGE, SCM_DO_BUILD_DURING_DEPLOYMENT: SCM_DO_BUILD_DURING_DEPLOYMENT } }'
     $endpoint = "https://management.azure.com${AppResourceId}/config/appsettings/list?api-version=2024-11-01"
     $raw = & az rest --method post --url $endpoint --query $query --output json --only-show-errors 2>$null
     if ($LASTEXITCODE -ne 0 -or !$raw) { throw 'Could not read the required app settings.' }
-    try { $response = $raw | ConvertFrom-Json -AsHashtable -ErrorAction Stop } catch { throw 'Invalid app settings response.' }
+    try {
+        $json = $raw -join [Environment]::NewLine
+        $document = [Text.Json.JsonDocument]::Parse($json)
+        try {
+            $null = Assert-UniqueJsonObject $document.RootElement
+            $null = Assert-UniqueJsonObject ($document.RootElement.GetProperty('values'))
+        } finally { $document.Dispose() }
+        $response = ConvertFrom-Json -InputObject $json -AsHashtable -ErrorAction Stop
+    } catch { throw 'Invalid app settings response.' }
     if ($response -isnot [System.Collections.IDictionary] -or $response.Count -ne 2 -or
         $response.names -isnot [array] -or $response.values -isnot [System.Collections.IDictionary]) {
         throw 'Unexpected app settings response.'
     }
-    $allowed = @($expected.Keys) + 'Storage__WorkspaceRoot'
+    $allowed = @($expected.Keys) + @($addOnly.Keys)
     $values = $response.values
     if ($values.Count -ne $allowed.Count -or @($values.Keys | Where-Object { $_ -cnotin $allowed }).Count) {
         throw 'Unexpected app settings response.'
@@ -76,28 +94,47 @@ function Confirm-ExistingStorage($settings) {
 
 # Confirm the configured resource ID and hostname name the same existing,
 # HTTPS-only Windows app before reading or changing its settings.
-$raw = & az webapp show --ids $AppResourceId --query '{hostname:defaultHostName,reserved:reserved,httpsOnly:httpsOnly}' --output json --only-show-errors 2>$null
+# Site read only; az webapp show also reads site configuration.
+$siteEndpoint = "https://management.azure.com${AppResourceId}?api-version=2024-11-01"
+$siteQuery = '{hostname:properties.defaultHostName,reserved:properties.reserved,httpsOnly:properties.httpsOnly}'
+$raw = & az rest --method get --url $siteEndpoint --query $siteQuery --output json --only-show-errors 2>$null
 if ($LASTEXITCODE -ne 0 -or !$raw) { throw 'Could not verify the existing Azure web app.' }
-try { $app = $raw | ConvertFrom-Json -ErrorAction Stop } catch { throw 'Invalid Azure web app response.' }
-if ($app.hostname -cne $AppHostname -or $app.reserved -isnot [bool] -or $app.reserved -or $app.httpsOnly -ne $true) {
+try {
+    $json = $raw -join [Environment]::NewLine
+    $document = [Text.Json.JsonDocument]::Parse($json)
+    try { Assert-UniqueJsonObject $document.RootElement } finally { $document.Dispose() }
+    $app = ConvertFrom-Json -InputObject $json -AsHashtable -ErrorAction Stop
+} catch { throw 'Invalid Azure web app response.' }
+if ($app.Count -ne 3 -or @($app.Keys | Where-Object { $_ -cnotin 'hostname','reserved','httpsOnly' }).Count) { throw 'Invalid Azure web app response.' }
+if ($app.hostname -isnot [string] -or $app.hostname -cne $AppHostname -or $app.reserved -isnot [bool] -or $app.reserved -or $app.httpsOnly -isnot [bool] -or !$app.httpsOnly) {
     throw 'The configured resource does not match the approved HTTPS Windows app.'
 }
 
 $before = Read-ApplicationSettings
 Confirm-ExistingStorage $before
-if ($before.ContainsKey('Storage__WorkspaceRoot')) {
-    if ($before['Storage__WorkspaceRoot'] -ine $workspace) {
-        throw 'An existing workspace root differs from the approved path. No settings were changed.'
+$missing = @(foreach ($name in $addOnly.Keys) {
+    if ($before.ContainsKey($name)) {
+        if ($before[$name] -ine $addOnly[$name]) {
+            throw 'An existing workspace or Forms root differs from the approved path. No settings were changed.'
+        }
+    } else {
+        "$name=$($addOnly[$name])"
     }
-    Write-Host 'The persistent workspace root is already configured.'
+})
+if (!$missing.Count) {
+    Write-Host 'The persistent workspace and Forms roots are already configured.'
     return
 }
 
-# Azure CLI merges the one named app setting with the existing settings. The
-# output is suppressed even on success, because Azure can return secret values.
-& az webapp config appsettings set --ids $AppResourceId --settings "Storage__WorkspaceRoot=$workspace" --output none --only-show-errors 2>$null | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Could not configure the persistent workspace root.' }
+# Azure CLI merges only the missing named app settings with the existing
+# settings. The output is suppressed because Azure can return secret values.
+& az webapp config appsettings set --ids $AppResourceId --settings @missing --output none --only-show-errors 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not configure the persistent workspace and Forms roots.' }
 $after = Read-ApplicationSettings
 Confirm-ExistingStorage $after
-if ($after['Storage__WorkspaceRoot'] -ine $workspace) { throw 'Persistent workspace root was not confirmed.' }
-Write-Host 'The persistent workspace root was configured.'
+foreach ($name in $addOnly.Keys) {
+    if (!$after.ContainsKey($name) -or $after[$name] -ine $addOnly[$name]) {
+        throw 'Persistent workspace or Forms root was not confirmed.'
+    }
+}
+Write-Host 'The missing persistent workspace and Forms roots were configured.'

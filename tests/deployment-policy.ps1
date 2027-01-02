@@ -45,7 +45,7 @@ try {
     }
     & {
         # Mock Azure CLI at the command boundary: no network, credentials, or
-        # production settings. The expected arguments deliberately allow one key only.
+        # production settings. Expected arguments allow only the two approved missing keys.
         $settings = @{
             Storage__Path = 'D:\home\data\ServiceHub\profiles\routecontrol.db'
             Marketplace__Directory = 'D:\home\data\ServiceHub\marketplace'
@@ -54,52 +54,68 @@ try {
         }
         $state = @{
             settings = $settings.Clone(); writes = 0; calls = 0; failSet = $false; leakResponse = $false
-            hostname = 'fixture.azurewebsites.net'; reserved = $false; httpsOnly = $true
+            hostname = 'fixture.azurewebsites.net'; reserved = $false; httpsOnly = $true; dropAfterSet = ''; duplicateSite = $false; duplicateSettings = $false
         }
         $resourceId = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/fixture/providers/Microsoft.Web/sites/fixture'
         $workspace = 'D:\home\data\ServiceHub\workspaces'
+        $forms = 'D:\home\data\ServiceHub\forms'
+        $approved = [ordered]@{Storage__WorkspaceRoot=$workspace;Forms__Directory=$forms}
+        $nativeExit = Join-Path ([Environment]::GetFolderPath('System')) 'cmd.exe'
         function az {
             $state.calls++
-            $global:LASTEXITCODE = 0
+            # Exercise the shell's actual native exit semantics rather than
+            # assigning a global mutable mock exit variable.
+            $PSNativeCommandUseErrorActionPreference = $false
+            & $nativeExit /d /c exit 0
             $command = ($args[0..([Math]::Min(3,$args.Count-1))] -join ' ')
-            if ($args[0] -ceq 'webapp' -and $args[1] -ceq 'show') {
-                if ($resourceId -cnotin $args) { throw 'Wrong app resource.' }
-                @{hostname=$state.hostname;reserved=$state.reserved;httpsOnly=$state.httpsOnly} | ConvertTo-Json -Compress
+            if ($args[0] -ceq 'rest' -and $args[1] -ceq '--method' -and $args[2] -ceq 'get') {
+                $endpoint = "https://management.azure.com${resourceId}?api-version=2024-11-01"
+                $query = '{hostname:properties.defaultHostName,reserved:properties.reserved,httpsOnly:properties.httpsOnly}'
+                if (($args -join ' ') -cne "rest --method get --url $endpoint --query $query --output json --only-show-errors") { throw 'Site lookup exceeded exact scoped read.' }
+                $siteResponse = @{hostname=$state.hostname;reserved=$state.reserved;httpsOnly=$state.httpsOnly} | ConvertTo-Json -Compress
+                if ($state.duplicateSite) { $siteResponse = $siteResponse.Insert(1,'"hostname":"fixture.azurewebsites.net",') }
+                $siteResponse
             } elseif ($args[0] -ceq 'rest') {
                 $query = $args[([array]::IndexOf($args,'--query'))+1]
                 $endpoint = "https://management.azure.com${resourceId}/config/appsettings/list?api-version=2024-11-01"
                 if (($args -join ' ') -cne "rest --method post --url $endpoint --query $query --output json --only-show-errors") {
                     throw 'Settings read must use only the exact approved appsettings endpoint, never a slot or arbitrary URI.'
                 }
-                $expectedQuery = '{ names: keys(properties), values: properties.{ Storage__Path: Storage__Path, Storage__WorkspaceRoot: Storage__WorkspaceRoot, Marketplace__Directory: Marketplace__Directory, WEBSITE_RUN_FROM_PACKAGE: WEBSITE_RUN_FROM_PACKAGE, SCM_DO_BUILD_DURING_DEPLOYMENT: SCM_DO_BUILD_DURING_DEPLOYMENT } }'
+                $expectedQuery = '{ names: keys(properties), values: properties.{ Storage__Path: Storage__Path, Storage__WorkspaceRoot: Storage__WorkspaceRoot, Marketplace__Directory: Marketplace__Directory, Forms__Directory: Forms__Directory, WEBSITE_RUN_FROM_PACKAGE: WEBSITE_RUN_FROM_PACKAGE, SCM_DO_BUILD_DURING_DEPLOYMENT: SCM_DO_BUILD_DURING_DEPLOYMENT } }'
                 if ($query -cne $expectedQuery) { throw 'Read exceeded the approved settings value projection.' }
                 $names = @($state.settings.Keys) + 'Authentication__Google__ClientId' + 'Authentication__Google__ClientSecret'
                 $values = @{}
-                foreach ($settingName in @($settings.Keys) + 'Storage__WorkspaceRoot') {
+                foreach ($settingName in @($settings.Keys) + @($approved.Keys)) {
                     $values[$settingName] = if (@($state.settings.Keys) -ccontains $settingName) { $state.settings[$settingName] } else { $null }
                 }
                 if ($state.leakResponse) { $values['Authentication__Google__ClientSecret'] = 'fixture-secret-never-log' }
-                @{names=$names;values=$values} | ConvertTo-Json -Compress -Depth 4
+                $settingsResponse = @{names=$names;values=$values} | ConvertTo-Json -Compress -Depth 4
+                if ($state.duplicateSettings) { $settingsResponse = $settingsResponse.Replace('"values":{','"values":{"Forms__Directory":null,') }
+                $settingsResponse
             } elseif ($command -ceq 'webapp config appsettings set') {
                 $state.writes++
-                if ($resourceId -cnotin $args -or ($args -join ' ') -cne "webapp config appsettings set --ids $resourceId --settings Storage__WorkspaceRoot=$workspace --output none --only-show-errors") {
-                    throw 'Azure write exceeded the approved single setting or target.'
+                $expectedMissing = @(foreach ($name in $approved.Keys) { if (!$state.settings.ContainsKey($name)) { "$name=$($approved[$name])" } })
+                if (!$expectedMissing.Count -or ($args -join ' ') -cne "webapp config appsettings set --ids $resourceId --settings $($expectedMissing -join ' ') --output none --only-show-errors") {
+                    throw 'Azure write exceeded the approved missing settings or target.'
                 }
-                if ($state.failSet) { $global:LASTEXITCODE = 17; return }
-                $state.settings['Storage__WorkspaceRoot'] = $workspace
+                if ($state.failSet) { & $nativeExit /d /c exit 17; return }
+                foreach ($name in $approved.Keys) { if (!$state.settings.ContainsKey($name)) { $state.settings[$name] = $approved[$name] } }
+                if ($state.dropAfterSet) { $state.settings.Remove($state.dropAfterSet) }
             } else { throw 'Unexpected Azure operation.' }
         }
         $configure = Join-Path $root 'scripts/Set-ServiceHubPersistentWorkspace.ps1'
         $inputData = @{AppHostname='fixture.azurewebsites.net';AppResourceId=$resourceId;PackagePath=$package;Revision=$revision}
         & $configure @inputData
-        if ($state.writes -ne 1 -or $state.settings['Storage__WorkspaceRoot'] -cne $workspace) { throw 'Missing approved workspace setting.' }
+        if ($state.writes -ne 1 -or $state.settings['Storage__WorkspaceRoot'] -cne $workspace -or $state.settings['Forms__Directory'] -cne $forms) { throw 'Missing approved workspace or Forms setting.' }
         & $configure @inputData
         if ($state.writes -ne 1) { throw 'Idempotent deployment changed configuration again.' }
         foreach ($name in $settings.Keys) {
             if ($state.settings[$name] -cne $settings[$name]) { throw 'An existing setting changed.' }
         }
         foreach ($case in @(
-            @{Key='Storage__WorkspaceRoot';Value='D:\home\different';Message='workspace root differs'},
+            @{Key='Storage__WorkspaceRoot';Value='D:\home\different';Message='workspace or Forms root differs'},
+            @{Key='Forms__Directory';Value='D:\home\site\wwwroot\data\forms';Message='workspace or Forms root differs'},
+            @{Key='Forms__Directory';Value='D:\home\different';Message='workspace or Forms root differs'},
             @{Key='Storage__Path';Value='D:\home\site\wwwroot\bad.db';Message='differs from the approved layout'},
             @{Key='Marketplace__Directory';Value='D:\home\different';Message='differs from the approved layout'},
             @{Key='WEBSITE_RUN_FROM_PACKAGE';Value='0';Message='differs from the approved layout'}
@@ -115,7 +131,23 @@ try {
         $rejected = $false
         try { & $configure @inputData } catch { if ($_.Exception.Message -notlike '*does not match*') { throw }; $rejected = $true }
         if (!$rejected -or $state.writes -ne 1) { throw 'Wrong host was configured.' }
+        $state.hostname = @($inputData.AppHostname)
+        $rejected = $false
+        try { & $configure @inputData } catch { if ($_.Exception.Message -notlike '*does not match*') { throw }; $rejected = $true }
+        if (!$rejected -or $state.writes -ne 1) { throw 'Ambiguous site identity was accepted.' }
         $state.hostname = $inputData.AppHostname
+        $state.httpsOnly = 'true'
+        $rejected = $false
+        try { & $configure @inputData } catch { if ($_.Exception.Message -notlike '*does not match*') { throw }; $rejected = $true }
+        if (!$rejected -or $state.writes -ne 1) { throw 'Nonboolean HTTPS identity was accepted.' }
+        $state.httpsOnly = $true
+        foreach ($duplicate in 'duplicateSite','duplicateSettings') {
+            $state[$duplicate] = $true
+            $rejected = $false
+            try { & $configure @inputData } catch { if ($_.Exception.Message -notlike 'Invalid * response.') { throw }; $rejected = $true }
+            if (!$rejected -or $state.writes -ne 1) { throw 'Duplicate REST response key was accepted.' }
+            $state[$duplicate] = $false
+        }
         foreach ($case in @(
             @{Revision=$other;Message='does not match the verified revision'},
             @{PackagePath=$wrong;Message='no valid revision marker'},
@@ -128,7 +160,7 @@ try {
             if (!$rejected -or $state.calls -ne $calls) { throw 'Invalid candidate or target reached Azure.' }
         }
         # A case alias or a present null is not an absent workspace setting.
-        foreach ($invalidName in 'storage__workspaceroot','Storage__WorkspaceRoot') {
+        foreach ($invalidName in 'storage__workspaceroot','Storage__WorkspaceRoot','forms__directory','Forms__Directory') {
             $state.settings = $settings.Clone()
             $state.settings[$invalidName] = $null
             $rejected = $false
@@ -158,7 +190,27 @@ try {
         $state.failSet = $true
         $rejected = $false
         try { & $configure @inputData } catch { if ($_.Exception.Message -notlike '*Could not configure*') { throw }; $rejected = $true }
-        if (!$rejected -or $state.writes -ne 2 -or $state.settings.ContainsKey('Storage__WorkspaceRoot')) { throw 'Failed update accepted.' }
+        if (!$rejected -or $state.writes -ne 2 -or ($state.settings.ContainsKey('Storage__WorkspaceRoot') -or $state.settings.ContainsKey('Forms__Directory'))) { throw 'Failed update accepted.' }
+        $state.failSet = $false
+        foreach ($existing in $approved.Keys) {
+            $state.settings = $settings.Clone()
+            $state.settings[$existing] = $approved[$existing]
+            $beforeWrites = $state.writes
+            & $configure @inputData
+            if ($state.writes -ne ($beforeWrites+1) -or $state.settings['Storage__WorkspaceRoot'] -cne $workspace -or $state.settings['Forms__Directory'] -cne $forms) {
+                throw 'A single missing approved storage setting was not added without overwrite.'
+            }
+            & $configure @inputData
+            if ($state.writes -ne ($beforeWrites+1)) { throw 'Already-correct storage settings were rewritten.' }
+        }
+        foreach ($missingReadback in $approved.Keys) {
+            $state.settings = $settings.Clone()
+            $state.dropAfterSet = $missingReadback
+            $rejected = $false
+            try { & $configure @inputData } catch { if ($_.Exception.Message -notlike '*root was not confirmed*') { throw }; $rejected = $true }
+            if (!$rejected) { throw 'Missing storage readback was accepted.' }
+        }
+        $state.dropAfterSet = ''
     }
 
 } finally {

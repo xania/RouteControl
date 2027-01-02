@@ -229,15 +229,17 @@ the tip of `main`. The job requires HTTPS `/health` to return both
    The approved Windows app's existing persistent settings are
    `Storage__Path=D:\home\data\ServiceHub\profiles\routecontrol.db` and
    `Marketplace__Directory=D:\home\data\ServiceHub\marketplace`.
-   The deployment pipeline uses Azure CLI to add only a missing
-   `Storage__WorkspaceRoot=D:\home\data\ServiceHub\workspaces`, outside
-   `site/wwwroot`; it does nothing when that value is already correct.
-   It refuses a different existing workspace root or changed central,
-   marketplace, or package settings. It never migrates or resets a data store,
+   The deployment pipeline uses Azure CLI to add only missing
+   `Storage__WorkspaceRoot=D:\home\data\ServiceHub\workspaces` and
+   `Forms__Directory=D:\home\data\ServiceHub\forms`, outside
+   `site/wwwroot`; it does nothing when both values are already correct.
+   It refuses a different or ambiguous existing workspace or Forms root
+   or changed central, marketplace, or package settings and confirms both
+   roots after an addition. It never migrates or resets a data store,
    overwrites OAuth settings, or prints app setting values. Verify persistent
    home storage and SQLite locking across restarts; if any live workspace
-   data is still inside the deployed tree, separate backed-up migration and
-   owner approval are required before enabling deployment.
+   or Forms data is still inside the deployed tree, separate backed-up
+   migration and owner approval are required before enabling deployment.
 3. Configure the existing app once for local Run From Package
    (`WEBSITE_RUN_FROM_PACKAGE=1`) and prebuilt ZIPs
    (`SCM_DO_BUILD_DURING_DEPLOYMENT=false`). Confirm the app's first release
@@ -264,7 +266,7 @@ the tip of `main`. The job requires HTTPS `/health` to return both
    `Microsoft.Web/sites/config/list/Action`, `Microsoft.Web/sites/config/Write`
    and `Microsoft.Web/sites/publish/Action`. App Service authorizes settings
    writes at app scope, not per setting; the versioned deployment script
-   restricts its write to the one approved workspace key. The read uses the
+   restricts its writes to the two approved missing workspace/Forms keys. The site identity read uses the exact site REST endpoint, not the higher-level site show command that also requests configuration. The settings read uses the
    exact App Service appsettings/list endpoint via Azure CLI rather than the
    higher-level list command, which also reads slot configuration names.
    The CLI setting update preserves existing values by reading and merging the
