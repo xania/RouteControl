@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using ServiceHub.Authentication;
 using ServiceHub.Demo;
 using ServiceHub.Domain;
+using ServiceHub.Forms;
 using ServiceHub.Storage;
 using ServiceHub.TranslatorOnboarding;
 
@@ -66,6 +67,7 @@ public static class ServiceHubApplication
         demo?.RequireSeparateFromApplicationStorage(webRoot, ordinary.ProtectedPaths);
         var marketplaceDirectory = generation?.Marketplace ?? ordinary.Marketplace;
         var marketplacePath = SqliteFreightOffers.DatabasePath(marketplaceDirectory);
+        var formsPath = generation?.Forms ?? ordinary.Forms;
         SqliteStoragePaths.RequireSeparate(path, marketplacePath);
         if (SqliteStoragePaths.DatabaseFiles(path).Any(file => SqliteStoragePaths.OverlapsDirectory(webRoot, file)))
             throw new InvalidOperationException("Profile and translator storage must be separate from public files.");
@@ -76,6 +78,15 @@ public static class ServiceHubApplication
             throw new InvalidOperationException("Workspace storage must be separate from public files, the central database and the marketplace.");
         }
         generation?.ReadReady();
+        SqliteStoragePaths.RequireSeparate(path, formsPath);
+        SqliteStoragePaths.RequireSeparate(marketplacePath, formsPath);
+        if (SqliteStoragePaths.OverlapsDirectory(webRoot, formsPath) ||
+            SqliteStoragePaths.OverlapsDirectory(workspaceRoot, formsPath) ||
+            SqliteStoragePaths.OverlapsDirectory(marketplaceDirectory, formsPath))
+            throw new InvalidOperationException("Forms requires separate, private storage.");
+        if (generation is null)
+            FormsModule.Initialize(formsPath);
+        builder.Services.AddForms(formsPath);
         var users = new SqliteUsers(path);
         users.Initialize();
         builder.Services.AddTranslatorOnboarding(path);
@@ -84,6 +95,8 @@ public static class ServiceHubApplication
             new TranslatorIdentity(users, configuration["TranslatorOnboarding:ReviewerIds"]));
         builder.Services.AddSingleton<IExternalSignIns>(users);
         builder.Services.AddSingleton(users);
+        builder.Services.AddSingleton<IFormsAccess>(new ServiceHubFormsAccess(users,
+            configuration["Forms:CatalogAdministrators"]));
         builder.Services.AddSingleton<IWorkspaceStorage>(new SqliteWorkspaceStorage(workspaceRoot, path, marketplacePath));
         builder.Services.AddSingleton<WorkspaceAccess>();
         builder.Services.TryAddSingleton<IPlanningEntitlement, DenyPlanningEntitlement>();
@@ -140,6 +153,7 @@ public static class ServiceHubApplication
         WorkspaceEndpoints.Map(app);
         PlanningEndpoints.Map(app);
         InvitationEndpoints.Map(app);
+        app.MapForms();
         app.MapTranslatorOnboarding();
         return app;
     }
@@ -161,6 +175,7 @@ public static class ServiceHubApplication
             <h2>Your profile</h2>
             <dl><dt>Name</dt><dd>{name}</dd><dt>Email</dt><dd>{email}</dd></dl>
             <p><a href="/marketplace">Freight marketplace</a></p>
+            <p><a href="/forms">Forms</a></p>
             <p><a href="/translator">Translator application</a></p>
             {workspaces}
             """);
@@ -187,17 +202,21 @@ public static class ServiceHubApplication
         var contentRoot = builder.Environment.ContentRootPath;
         var configuration = builder.Configuration;
         var defaultStorageRoot = configuration["Storage:Path"] is null ||
-            configuration["Marketplace:Directory"] is null || configuration["Storage:WorkspaceRoot"] is null
+            configuration["Marketplace:Directory"] is null || configuration["Storage:WorkspaceRoot"] is null ||
+            configuration["Forms:Directory"] is null
             ? DefaultStorageRoot(contentRoot, File.GetAttributes) : contentRoot;
         return new(
             Path.GetFullPath(configuration["Storage:Path"] ?? Path.Combine(defaultStorageRoot, "data/routecontrol.db"), contentRoot),
             Path.GetFullPath(configuration["Storage:WorkspaceRoot"] ?? Path.Combine(defaultStorageRoot, "data/workspaces"), contentRoot),
-            Path.GetFullPath(configuration["Marketplace:Directory"] ?? Path.Combine(defaultStorageRoot, "data/marketplace"), contentRoot));
+            Path.GetFullPath(configuration["Marketplace:Directory"] ?? Path.Combine(defaultStorageRoot, "data/marketplace"), contentRoot),
+            FormsModule.DatabasePath(Path.GetFullPath(configuration["Forms:Directory"] ??
+                Path.Combine(defaultStorageRoot, "data/forms"), contentRoot)));
     }
 
-    internal sealed record ApplicationStorage(string Central, string Workspaces, string Marketplace)
+    internal sealed record ApplicationStorage(string Central, string Workspaces, string Marketplace, string Forms)
     {
-        public string[] ProtectedPaths => [Workspaces, Marketplace, .. SqliteStoragePaths.DatabaseFiles(Central)];
+        public string[] ProtectedPaths => [Workspaces, Marketplace, .. SqliteStoragePaths.DatabaseFiles(Central),
+            .. SqliteStoragePaths.DatabaseFiles(Forms)];
     }
 
     internal static IResult Page(string heading, string body) =>
