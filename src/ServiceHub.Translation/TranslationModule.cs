@@ -15,6 +15,7 @@ public static class TranslationModule
     public static IServiceCollection AddTranslation(this IServiceCollection services, string privateDirectory)
     {
         services.AddSingleton(_ => new TranslationStore(privateDirectory));
+        services.AddSingleton<ITranslationRequestLanguages>(provider => provider.GetRequiredService<TranslationStore>());
         services.AddScoped<TranslationOperations>();
         services.AddAntiforgery();
         return services;

@@ -96,7 +96,7 @@ public sealed partial class AssignmentOperations
         if (result.Published is { } published)
         {
             var recipients = publication.Subscribers(published.AssignmentTypeId)
-                .Where(provider => provider != owner && Eligible(provider, workspaceId, published.AssignmentTypeId))
+                .Where(provider => provider != owner && Eligible(provider, workspaceId, published.AssignmentTypeId, assignmentId))
                 .ToArray();
             publication.AddNotices(assignmentId, recipients);
         }
@@ -116,12 +116,8 @@ public sealed partial class AssignmentOperations
         if (AuthorizedUser(workspaceId) is not Guid user)
             return null;
 
-        var eligibleTypes = types.All
-            .Where(type => providers.IsEligible(user, workspaceId, type.AssignmentTypeId))
-            .Select(type => type.AssignmentTypeId)
-            .ToHashSet();
         return store.ListPublished(workspaceId, user)
-            .Where(listing => eligibleTypes.Contains(listing.AssignmentTypeId)).ToArray();
+            .Where(listing => Eligible(user, workspaceId, listing.AssignmentTypeId, listing.AssignmentId)).ToArray();
     }
 
     private Guid? AuthorizedUser(Guid workspaceId) =>

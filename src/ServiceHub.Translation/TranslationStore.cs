@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace ServiceHub.Translation;
 
-internal sealed class TranslationStore
+internal sealed class TranslationStore : ITranslationRequestLanguages
 {
     private readonly string connectionString;
 
@@ -41,6 +41,19 @@ internal sealed class TranslationStore
         while (reader.Read())
             requests.Add(Guid.Parse(reader.GetString(0)));
         return requests;
+    }
+
+    public TranslationLanguagePair? FrozenPair(Guid requestId)
+    {
+        using var connection = Open();
+        using var command = Command(connection, """
+            SELECT json_extract(CAST(draft AS TEXT), '$.SourceLanguage'),
+                   json_extract(CAST(draft AS TEXT), '$.TargetLanguage')
+            FROM translation_requests WHERE id = $id AND shared IS NOT NULL
+            """, ("$id", requestId));
+        using var reader = command.ExecuteReader();
+        return reader.Read() && !reader.IsDBNull(0) && !reader.IsDBNull(1)
+            ? new(reader.GetString(0), reader.GetString(1)) : null;
     }
 
     public TranslationOwner? ReadOwner(Guid id)

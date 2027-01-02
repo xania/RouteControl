@@ -86,13 +86,15 @@ public static class ServiceHubApplication
             SqliteStoragePaths.OverlapsDirectory(workspaceRoot, formsPath) ||
             SqliteStoragePaths.OverlapsDirectory(marketplaceDirectory, formsPath))
             throw new InvalidOperationException("Forms requires separate, private storage.");
+        builder.Services.AddTranslationWorkflow(path + ".translation", path, formsPath,
+            webRoot, workspaceRoot, marketplaceDirectory);
         if (generation is null)
             FormsModule.Initialize(formsPath);
         builder.Services.AddForms(formsPath);
         var users = new SqliteUsers(path);
         users.Initialize();
         builder.Services.AddTranslatorOnboarding(path);
-        builder.Services.AddTranslationWorkflow(path + ".translation", webRoot, workspaceRoot, marketplaceDirectory);
+
         builder.Services.AddSingleton<IUserProfiles, ProfessionalProfiles>();
         builder.Services.AddSingleton<ITranslatorIdentity>(
             new TranslatorIdentity(users, configuration["TranslatorOnboarding:ReviewerIds"]));

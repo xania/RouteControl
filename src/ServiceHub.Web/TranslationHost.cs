@@ -12,7 +12,7 @@ internal static class TranslationHost
     internal static Guid Marketplace { get; } = new("358c44a3-77df-4751-b425-4d143d400c82");
 
     public static void AddTranslationWorkflow(this IServiceCollection services, string directory,
-        params string[] excludedDirectories)
+        string centralDatabase, string formsDatabase, params string[] excludedDirectories)
     {
         var assignments = Path.Combine(directory, "assignments");
         var documents = Path.Combine(directory, "documents");
@@ -21,9 +21,18 @@ internal static class TranslationHost
         SqliteStoragePaths.RequireSeparate(assignmentDatabase, translationDatabase);
         var databaseFiles = SqliteStoragePaths.DatabaseFiles(assignmentDatabase)
             .Concat(SqliteStoragePaths.DatabaseFiles(translationDatabase)).ToArray();
-        if (excludedDirectories.Any(excluded => SqliteStoragePaths.OverlapsDirectory(excluded, directory) ||
-            databaseFiles.Any(file => SqliteStoragePaths.OverlapsDirectory(excluded, file))))
+        var protectedDirectories = excludedDirectories.Append(Path.GetDirectoryName(formsDatabase)!);
+        var protectedFiles = SqliteStoragePaths.DatabaseFiles(centralDatabase)
+            .Concat(SqliteStoragePaths.DatabaseFiles(formsDatabase));
+        if (protectedDirectories.Any(excluded => SqliteStoragePaths.OverlapsDirectory(excluded, directory) ||
+            databaseFiles.Any(file => SqliteStoragePaths.OverlapsDirectory(excluded, file))) ||
+            protectedFiles.Any(file => SqliteStoragePaths.OverlapsDirectory(directory, file)))
             throw new InvalidOperationException("Translation storage must be separate and private.");
+        foreach (var database in new[] { assignmentDatabase, translationDatabase })
+        {
+            SqliteStoragePaths.RequireSeparate(centralDatabase, database);
+            SqliteStoragePaths.RequireSeparate(formsDatabase, database);
+        }
 
         services.AddHttpContextAccessor();
         services.AddScoped<TranslationActor>();
@@ -56,11 +65,17 @@ internal sealed class TranslationMarketplaceAccess(SqliteUsers users) : IAssignm
         workspaceId == TranslationHost.Marketplace && users.Find(new UserId(userId)) is not null;
 }
 
-internal sealed class TranslationRole(ITranslatorEligibility eligibility) : IAssignmentProviderEligibility
+internal sealed class TranslationRole(ITranslatorEligibility eligibility, ITranslationRequestLanguages requests)
+    : IAssignmentProviderEligibility
 {
     public bool IsEligible(Guid userId, Guid workspaceId, Guid assignmentTypeId) =>
         workspaceId == TranslationHost.Marketplace && assignmentTypeId == TranslationType.Id &&
         eligibility.HasActiveRole(userId);
+
+    public bool IsEligible(Guid userId, Guid workspaceId, Guid assignmentTypeId, Guid assignmentId) =>
+        workspaceId == TranslationHost.Marketplace && assignmentTypeId == TranslationType.Id &&
+        requests.FrozenPair(assignmentId) is { } pair &&
+        eligibility.IsEligible(userId, pair.SourceLanguage, pair.TargetLanguage);
 }
 
 internal sealed class TranslationAssignmentAccess(AssignmentOperations operations, IHttpContextAccessor contexts)

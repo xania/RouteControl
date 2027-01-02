@@ -11,6 +11,14 @@ public static class TranslationType
 public readonly record struct TranslationOwner(Guid UserId, Guid WorkspaceId);
 
 public sealed record TranslationOffer(Guid RequestId, string SourceLanguage, string TargetLanguage, string? Summary);
+public sealed record TranslationLanguagePair(string SourceLanguage, string TargetLanguage);
+
+// Host-side lookup of the frozen request associated with an assignment ID.
+// Does not expose owner identity, documents, delivery content or discovery text.
+public interface ITranslationRequestLanguages
+{
+    TranslationLanguagePair? FrozenPair(Guid requestId);
+}
 public sealed record TranslationPublication(Guid RequestId, string Title, string Summary);
 public enum TranslationPublishStatus { Published, Unavailable, Conflict }
 public sealed record TranslationPublishResult(TranslationPublishStatus Status, TranslationPublication? Event = null);
