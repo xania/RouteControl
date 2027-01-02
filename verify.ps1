@@ -130,7 +130,9 @@ $port = $listener.LocalEndpoint.Port
 $listener.Stop()
 $baseUrl = "http://127.0.0.1:$port"
 $dll = Join-Path $web.DirectoryName ("bin/Release/net10.0/" + $web.BaseName + ".dll")
-$smokeDirectory = [System.IO.Directory]::CreateDirectory((Join-Path ([System.IO.Path]::GetTempPath()) ('servicehub-smoke-' + [guid]::NewGuid().ToString('N'))))
+$smokeDirectory = [IO.Directory]::CreateTempSubdirectory('servicehub-smoke-')
+$smokeRoot = $smokeDirectory.FullName
+$smokeRootCreated = $smokeDirectory.CreationTimeUtc
 $launch = @{
     FilePath = (Get-Command dotnet).Source
     ArgumentList = @('"' + $dll + '"', '--urls', $baseUrl,
@@ -169,16 +171,74 @@ try {
         Stop-Process -Id $process.Id -ErrorAction Stop
         $process.WaitForExit()
     }
-    $dataDirectory = Join-Path $smokeDirectory.FullName 'data'
-    if ([System.IO.Directory]::Exists($dataDirectory)) {
-        foreach ($file in [System.IO.Directory]::EnumerateFiles($dataDirectory)) {
-            [System.IO.File]::Delete($file)
-        }
-        [System.IO.Directory]::Delete($dataDirectory)
+    # BEGIN disposable smoke cleanup
+    # Inventory only the atomically created, bounded plain tree; reject aliases
+    # before deleting any entries. Do not recursively delete a candidate path.
+    $comparison = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        [StringComparison]::OrdinalIgnoreCase
+    } else { [StringComparison]::Ordinal }
+    $comparer = if ($comparison -eq [StringComparison]::OrdinalIgnoreCase) {
+        [StringComparer]::OrdinalIgnoreCase
+    } else { [StringComparer]::Ordinal }
+    $rootPrefix = $smokeRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    $smokeDirectory.Refresh()
+    if (!$smokeDirectory.Exists -or $smokeDirectory.FullName -cne $smokeRoot -or
+        $smokeDirectory.CreationTimeUtc -ne $smokeRootCreated -or
+        ($smokeDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $null -ne $smokeDirectory.LinkTarget) {
+        throw 'Disposable smoke root identity changed.'
     }
-    [IO.File]::Delete((Join-Path $smokeDirectory.FullName 'smoke.stdout'))
-    [IO.File]::Delete((Join-Path $smokeDirectory.FullName 'smoke.stderr'))
-    $smokeDirectory.Delete()
+    $pending = [Collections.Generic.Queue[IO.DirectoryInfo]]::new()
+    $inventory = [Collections.Generic.List[IO.FileSystemInfo]]::new()
+    $identities = [Collections.Generic.Dictionary[string,object]]::new($comparer)
+    $identities.Add($smokeRoot, @{created=$smokeRootCreated;directory=$true})
+    $pending.Enqueue($smokeDirectory)
+    $inventory.Add($smokeDirectory)
+    while ($pending.Count) {
+        $directory = $pending.Dequeue()
+        $directory.Refresh()
+        if (!$directory.Exists -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $null -ne $directory.LinkTarget -or $directory.CreationTimeUtc -ne $identities[$directory.FullName].created) {
+            throw 'Disposable smoke directory identity changed.'
+        }
+        foreach ($entry in $directory.EnumerateFileSystemInfos()) {
+            $entry.Refresh()
+            $entryPath = $entry.FullName
+            if ($inventory.Count -ge 4096 -or !$entry.Exists -or
+                !$entryPath.StartsWith($rootPrefix, $comparison) -or
+                ![string]::Equals([IO.Path]::GetDirectoryName($entryPath), $directory.FullName, $comparison) -or
+                $entry.Name -in '.', '..' -or $entry.Name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or
+                ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $null -ne $entry.LinkTarget -or
+                $identities.ContainsKey($entryPath)) {
+                throw 'Unsafe entry in disposable smoke directory.'
+            }
+            $isDirectory = $entry -is [IO.DirectoryInfo]
+            if (!$isDirectory -and $entry -isnot [IO.FileInfo]) { throw 'Unexpected disposable smoke entry type.' }
+            $identities.Add($entryPath, @{created=$entry.CreationTimeUtc;directory=$isDirectory})
+            $inventory.Add($entry)
+            if ($isDirectory) { $pending.Enqueue($entry) }
+        }
+    }
+    # Children were discovered after parents. Recheck entire ancestor chains
+    # immediately before each individual unlink. Files are never written; a
+    # hard-link name deletion cannot modify the content at its other names.
+    for ($index = $inventory.Count - 1; $index -ge 0; $index--) {
+        $entry = $inventory[$index]
+        $cursor = $entry.FullName
+        while ($true) {
+            if (!$identities.ContainsKey($cursor)) { throw 'Unexpected disposable smoke ancestor.' }
+            $identity = $identities[$cursor]
+            $current = if ($identity.directory) { [IO.DirectoryInfo]::new($cursor) } else { [IO.FileInfo]::new($cursor) }
+            if (!$current.Exists -or ($current.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $null -ne $current.LinkTarget -or $current.CreationTimeUtc -ne $identity.created) {
+                throw 'Disposable smoke entry identity changed before cleanup.'
+            }
+            if ([string]::Equals($cursor, $smokeRoot, $comparison)) { break }
+            $cursor = [IO.Path]::GetDirectoryName($cursor)
+        }
+        if ($identities[$entry.FullName].directory) { [IO.Directory]::Delete($entry.FullName, $false) }
+        else { [IO.File]::Delete($entry.FullName) }
+    }
+    # END disposable smoke cleanup
 }
 
 $unique = @($restoreWarnings + $testWarnings | Sort-Object -Property code,location,message -Unique)

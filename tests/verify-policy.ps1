@@ -55,3 +55,53 @@ try {
     $global:LASTEXITCODE = $previousExitCode
 }
 Write-Host 'Verification warning policy regressions passed (local and CI).'
+
+# Exercise the exact cleanup block with disposable nested data and an alias.
+$source = [IO.File]::ReadAllText($verifier)
+$begin = $source.IndexOf('# BEGIN disposable smoke cleanup')
+$end = $source.IndexOf('# END disposable smoke cleanup')
+if ($begin -lt 0 -or $end -le $begin) { throw 'Missing smoke cleanup regression boundary.' }
+$cleanup = [scriptblock]::Create($source.Substring($begin, $end - $begin))
+$smokeDirectory = [IO.Directory]::CreateTempSubdirectory('servicehub-smoke-policy-')
+$smokeRoot = $smokeDirectory.FullName
+$smokeRootCreated = $smokeDirectory.CreationTimeUtc
+$outside = [IO.Directory]::CreateTempSubdirectory('servicehub-smoke-policy-outside-')
+try {
+    $sample = [IO.Directory]::CreateDirectory((Join-Path $smokeRoot 'data/forms/nested'))
+    [IO.File]::WriteAllText((Join-Path $sample.FullName 'forms.db'), 'fixture')
+    [IO.File]::WriteAllText((Join-Path $smokeRoot 'smoke.stdout'), 'fixture')
+    & $cleanup
+    if ([IO.Directory]::Exists($smokeRoot)) { throw 'Nested disposable smoke data was not removed.' }
+    $smokeDirectory = [IO.Directory]::CreateTempSubdirectory('servicehub-smoke-policy-')
+    $smokeRoot = $smokeDirectory.FullName
+    $smokeRootCreated = $smokeDirectory.CreationTimeUtc
+    $sentinel = Join-Path $outside.FullName 'sentinel'
+    [IO.File]::WriteAllText($sentinel, 'preserve')
+    $inside = Join-Path $smokeRoot 'ordinary-file'
+    [IO.File]::WriteAllText($inside, 'preserve until validation')
+    $link = Join-Path $smokeRoot 'alias'
+    try {
+        if ($IsWindows) { New-Item -ItemType Junction -Path $link -Target $outside.FullName -ErrorAction Stop | Out-Null }
+        else { New-Item -ItemType SymbolicLink -Path $link -Target $outside.FullName -ErrorAction Stop | Out-Null }
+        $caught = $null
+        try { & $cleanup } catch { $caught = $_ }
+        if (!$caught -or $caught.Exception.Message -cne 'Unsafe entry in disposable smoke directory.' -or
+            ![IO.File]::Exists($inside) -or [IO.File]::ReadAllText($sentinel) -cne 'preserve') {
+            throw 'Smoke cleanup must reject aliases before deleting any entries.'
+        }
+    } finally {
+        # Remove the known fixture link itself, never follow it.
+        if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link, $false) }
+    }
+    & $cleanup
+    if ([IO.Directory]::Exists($smokeRoot) -or [IO.File]::ReadAllText($sentinel) -cne 'preserve') {
+        throw 'Smoke cleanup changed external data.'
+    }
+} finally {
+    # Only known fixture paths; do not recursively delete failed fixtures.
+    if ([IO.File]::Exists((Join-Path $outside.FullName 'sentinel'))) {
+        [IO.File]::Delete((Join-Path $outside.FullName 'sentinel'))
+    }
+    $outside.Delete()
+}
+Write-Host 'Disposable smoke cleanup regressions passed.'
