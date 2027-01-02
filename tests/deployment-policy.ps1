@@ -60,13 +60,23 @@ try {
         $workspace = 'D:\home\data\ServiceHub\workspaces'
         $forms = 'D:\home\data\ServiceHub\forms'
         $approved = [ordered]@{Storage__WorkspaceRoot=$workspace;Forms__Directory=$forms}
-        $nativeExit = Join-Path ([Environment]::GetFolderPath('System')) 'cmd.exe'
+        function Invoke-FixtureNativeExit([ValidateSet(0,17)][int]$ExitCode) {
+            # Use the platform's harmless real native exit, not a global
+            # mutable mock status. Only the two fixture constants are accepted.
+            $PSNativeCommandUseErrorActionPreference = $false
+            if ($IsWindows) {
+                $nativeExit = Join-Path ([Environment]::GetFolderPath('System')) 'cmd.exe'
+                & $nativeExit /d /c exit $ExitCode
+            } else {
+                & /bin/sh -c "exit $ExitCode"
+            }
+        }
         function az {
             $state.calls++
             # Exercise the shell's actual native exit semantics rather than
             # assigning a global mutable mock exit variable.
             $PSNativeCommandUseErrorActionPreference = $false
-            & $nativeExit /d /c exit 0
+            Invoke-FixtureNativeExit 0
             $command = ($args[0..([Math]::Min(3,$args.Count-1))] -join ' ')
             if ($args[0] -ceq 'rest' -and $args[1] -ceq '--method' -and $args[2] -ceq 'get') {
                 $endpoint = "https://management.azure.com${resourceId}?api-version=2024-11-01"
@@ -98,7 +108,7 @@ try {
                 if (!$expectedMissing.Count -or ($args -join ' ') -cne "webapp config appsettings set --ids $resourceId --settings $($expectedMissing -join ' ') --output none --only-show-errors") {
                     throw 'Azure write exceeded the approved missing settings or target.'
                 }
-                if ($state.failSet) { & $nativeExit /d /c exit 17; return }
+                if ($state.failSet) { Invoke-FixtureNativeExit 17; return }
                 foreach ($name in $approved.Keys) { if (!$state.settings.ContainsKey($name)) { $state.settings[$name] = $approved[$name] } }
                 if ($state.dropAfterSet) { $state.settings.Remove($state.dropAfterSet) }
             } else { throw 'Unexpected Azure operation.' }
