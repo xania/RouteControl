@@ -11,6 +11,7 @@ using ServiceHub.Demo;
 using ServiceHub.Domain;
 using ServiceHub.Forms;
 using ServiceHub.Storage;
+using ServiceHub.TranslatorOnboarding;
 
 namespace ServiceHub.Web;
 
@@ -68,6 +69,8 @@ public static class ServiceHubApplication
         var marketplacePath = SqliteFreightOffers.DatabasePath(marketplaceDirectory);
         var formsPath = generation?.Forms ?? ordinary.Forms;
         SqliteStoragePaths.RequireSeparate(path, marketplacePath);
+        if (SqliteStoragePaths.DatabaseFiles(path).Any(file => SqliteStoragePaths.OverlapsDirectory(webRoot, file)))
+            throw new InvalidOperationException("Profile and translator storage must be separate from public files.");
         if (SqliteStoragePaths.IsWithin(webRoot, workspaceRoot) || SqliteStoragePaths.IsWithin(workspaceRoot, webRoot) ||
             SqliteStoragePaths.IsWithin(workspaceRoot, marketplaceDirectory) || SqliteStoragePaths.IsWithin(marketplaceDirectory, workspaceRoot) ||
             new[] { path, path + "-journal", path + "-wal", path + "-shm" }.Any(file => SqliteStoragePaths.IsWithin(workspaceRoot, file)))
@@ -86,7 +89,10 @@ public static class ServiceHubApplication
         builder.Services.AddForms(formsPath);
         var users = new SqliteUsers(path);
         users.Initialize();
-        builder.Services.AddSingleton<IUserProfiles>(users);
+        builder.Services.AddTranslatorOnboarding(path);
+        builder.Services.AddSingleton<IUserProfiles, ProfessionalProfiles>();
+        builder.Services.AddSingleton<ITranslatorIdentity>(
+            new TranslatorIdentity(users, configuration["TranslatorOnboarding:ReviewerIds"]));
         builder.Services.AddSingleton<IExternalSignIns>(users);
         builder.Services.AddSingleton(users);
         builder.Services.AddSingleton<IFormsAccess>(new ServiceHubFormsAccess(users,
@@ -148,6 +154,7 @@ public static class ServiceHubApplication
         PlanningEndpoints.Map(app);
         InvitationEndpoints.Map(app);
         app.MapForms();
+        app.MapTranslatorOnboarding();
         return app;
     }
 
@@ -169,6 +176,7 @@ public static class ServiceHubApplication
             <dl><dt>Name</dt><dd>{name}</dd><dt>Email</dt><dd>{email}</dd></dl>
             <p><a href="/marketplace">Freight marketplace</a></p>
             <p><a href="/forms">Forms</a></p>
+            <p><a href="/translator">Translator application</a></p>
             {workspaces}
             """);
     }
