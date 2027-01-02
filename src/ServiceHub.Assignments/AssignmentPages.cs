@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace ServiceHub.Assignments;
 
-internal static class AssignmentPages
+internal static partial class AssignmentPages
 {
     public static IResult Page(Guid workspaceId, AssignmentOperations operations, AssignmentTypes types,
         HttpContext context, IAntiforgery antiforgery)
@@ -59,8 +59,9 @@ internal static class AssignmentPages
 
         html.Append("<h2>Available assignments</h2>");
         foreach (var listing in catalog)
-            html.Append($"""<article><h3>{Encode(listing.Title)}</h3><p>{Encode(listing.Summary)}</p></article>""");
+            RenderListing(html, path, token, listing);
 
+        RenderProviderFlow(html, path, token, workspaceId, operations, owned);
         html.Append("</main></html>");
         return Results.Content(html.ToString(), "text/html; charset=utf-8");
     }
