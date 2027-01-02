@@ -1,6 +1,6 @@
-# RouteControl
+# ServiceHub
 
-RouteControl is a .NET 10 application for freight route planning. The
+ServiceHub is a .NET 10 application for freight route planning. The
 application supports Google sign-in, a private profile dashboard, and isolated
 workspaces.
 
@@ -10,14 +10,14 @@ Install the .NET 10 SDK and PowerShell 7.4 or later. Trust the ASP.NET Core
 development certificate once, then run the app on the documented local HTTPS URL.
 
     dotnet dev-certs https --trust
-    dotnet run --project src/RouteControl.Web -- --urls https://localhost:7043
+    dotnet run --project src/ServiceHub.Web -- --urls https://localhost:7043
 
 Open https://localhost:7043. The home page and `/health` are available without
 Google configuration. To enable sign-in, create a Google OAuth **Web application**
 client with `https://localhost:7043/signin-google` as an authorized redirect URI.
 Configure the Google consent screen for an external audience and make it available
 to the intended accounts. Google's Testing publication status limits access to
-its configured test users. RouteControl applies no email or domain allowlist.
+its configured test users. ServiceHub applies no email or domain allowlist.
 
 Set these environment variables in the process that runs the app. Supply the
 client secret through a private environment or secret manager.
@@ -29,6 +29,14 @@ client secret through a private environment or secret manager.
 | `Storage__Path` | Optional central SQLite file path. Defaults to `data/routecontrol.db` under the application content root. |
 | `Storage__WorkspaceRoot` | Optional workspace storage root. Defaults to `data/workspaces` under the application content root. |
 | `Marketplace__Directory` | Optional directory for the global `marketplace.db` file. Defaults to `data/marketplace` under the application content root. |
+
+The default central database filename `routecontrol.db` is retained for compatibility.
+If the `ServiceHub.Web` content root has a sibling `RouteControl.Web/data`
+directory from an older checkout, the default central, workspace, and marketplace
+stores use that directory. When default storage is needed, startup fails on
+legacy directory access or I/O errors rather than creating a replacement database.
+Explicit storage settings take precedence and resolve relative paths against the
+current content root.
 
 The app creates or upgrades the central database at startup. Reuse all
 configured storage locations across runs to preserve profiles, membership,
@@ -79,6 +87,21 @@ and membership metadata separately. Removing a workspace directory takes that
 workspace's data offline and leaves its registry and membership intact. These
 operations are operator-managed and have no HTTP endpoints.
 
+## Workspace invitations
+
+Workspace administrators can create and revoke invitations from the dashboard.
+For local testing, set the environment to Development and set
+`Invitations__Origin=https://localhost:7043` to match the app's HTTPS URL. The
+development transport displays a delivery preview for the supplied address so
+you can copy the link into a separate browser session. It sends no email.
+A production transport has not been configured.
+
+The existing invitation cookie name and data protection purpose, __Host-RouteControlInvitation, are retained for compatibility across the internal rename.
+
+Invitation links expire after 48 hours and should be handled like passwords.
+The recipient signs in with their own account and confirms acceptance before
+receiving member access to the named workspace.
+
 ## Verification
 
     pwsh -NoProfile -File ./verify.ps1
@@ -92,6 +115,26 @@ NuGet audit remains enabled for all packages and severities. NU1900-NU1904 are
 nonblocking diagnostics locally and in CI; IssuePilot records them as low-priority
 follow-ups. Invalid audit sources (NU1905) and actual restore, build, test, or
 smoke failures still fail verification. Full CI is still mandatory.
+
+## Disposable demo releases
+
+**Every new demo release discards all changes in the old demo databases from active use**, including profiles, memberships, invitations, workspace changes and marketplace data. A returning real account gets a fresh internal profile without workspace membership. Each release uses its own source and schema without incremental migration.
+
+The exclusively claimed deployment task pins a new isolated source worktree to the release commit and allocates a private directory named `routecontrol-demo-data`. Create it with only a file named `.disposable` containing `RouteControl disposable demo data v1`. Keep it separate from the web root and the ordinary storage locations resolved from `Storage:Path`, `Storage:WorkspaceRoot` and `Marketplace:Directory`. On Linux no mount boundary may exist below the disposable root, including a bind-mounted generation from any earlier release. The root itself may reside on a mount. Pass its canonical absolute path. Supported modes are `Development`, `Test` and `Demo`. Use an isolated temporary root for tests. These commands assume an already built release DLL.
+
+```powershell
+dotnet $dll --demo-build Demo $root snapshots/demo/v1.json
+dotnet $dll --demo-invite Demo $root demo-logistics https://demo.example.invalid
+dotnet $dll --demo-serve Demo $root --urls http://127.0.0.1:5000
+```
+
+Build requires a fresh marked root and a snapshot file with no links in its path. Demo commands reject roots that overlap the host's public files directory. Build stages the files, validates SQLite integrity and foreign keys, and publishes the whole `generation` directory in one rename. Startup and invitation generation verify the central schema and each seeded workspace's synthetic administrator. They also verify each database's binding to the release identity, complete manifest digest and store role. Ordinary startup has no reset step. An interrupted build can leave staging files. Use a fresh marked root for a new attempt.
+
+Build before cutover. If generating invitations, do so while the new generation is offline under the same exclusive lifecycle. Quiesce and stop the old app and its writers before starting the verified new generation. Retain the previous worktree and generation until cutover succeeds so the deployment task can resume the previous release if needed. The existing guarded worktree cleanup owns eventual removal.
+
+The optional invitation command delivers a bearer URL in an interactive local admin terminal. Keep the URL out of CI, transcripts, logs and source control. Send it privately. The token expires after two days and is single-use. The recipient signs in with a supported account and explicitly accepts to join the existing seeded workspace. A public seed key grants no access. Old tokens fail on the new generation. Demo sessions require sign-in again after an app restart.
+
+See [the version 1 fixture format](snapshots/demo/README.md) for the data contract.
 
 ## ServiceHub test deployment
 

@@ -24,6 +24,20 @@ jobs:
       - name: Release build, integration tests and HTTP smoke tests
         shell: pwsh
         run: ./verify.ps1
+      - name: Build a disposable demo generation through the release CLI
+        shell: pwsh
+        run: |
+          $temporary = [IO.Directory]::CreateTempSubdirectory('routecontrol-demo-ci-')
+          try {
+            $root = [IO.Directory]::CreateDirectory((Join-Path $temporary.FullName 'routecontrol-demo-data'))
+            [IO.File]::WriteAllText((Join-Path $root.FullName '.disposable'), 'RouteControl disposable demo data v1')
+            dotnet src/ServiceHub.Web/bin/Release/net10.0/ServiceHub.Web.dll --demo-build Test $root.FullName snapshots/demo/v1.json
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $root.FullName 'generation/ready.json') -PathType Leaf)) {
+              throw 'The release CLI did not publish a demo generation.'
+            }
+          } finally {
+            $temporary.Delete($true)
+          }
       - name: Offline deployment regressions
         shell: pwsh
         run: ./tests/deployment-policy.ps1

@@ -1,6 +1,6 @@
-# RouteControl
+# ServiceHub
 
-RouteControl models freight offers and the facts needed to plan for a single driver and truck.
+ServiceHub models freight offers and the facts needed to plan for a single driver and truck.
 
 ## Language
 
